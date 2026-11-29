@@ -16,7 +16,7 @@ export default async function (a) {
     if (!document.getElementById('library-dialog')) [...document.querySelectorAll('button')].find(b => /^Rollcage library$/.test(b.textContent.trim())).click();
     for (let i = 0; i < 20 && !document.querySelector('.load-dialog-card'); i++) { ${wait(300)} }
     [...document.querySelectorAll('.library-section-sample .load-dialog-card')].find(c => /RS4 Rally car/.test(c.textContent)).click(); ${wait(400)}
-    [...document.querySelectorAll('button')].find(b => /^Start from template$/.test(b.textContent.trim()) && b.offsetParent).click(); ${wait(3500)}
+    [...document.querySelectorAll('button')].find(b => /^Load this template$/.test(b.textContent.trim()) && b.offsetParent).click(); ${wait(3500)}
     for (const label of ['Ghost bars', 'Occupants']) { const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === label); if (b) b.click(); ${wait(400)} }
     window.scrollTo(0, 0); ${wait(500)}`);
   const b64 = await a.eval(`

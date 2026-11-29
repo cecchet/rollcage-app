@@ -17,6 +17,10 @@
   --template: #6b3fb3;
   --kit: #b4530f;
   --sample: #0e7490;
+  --cttc: #be185d;
+  /* Part 9: the current cage and the one it's compared with. */
+  --cage-current: #2563eb;
+  --cage-kept: #db2777;
   --radius: 10px;
 }
 
@@ -40,6 +44,9 @@
     --template: #b794f6;
     --kit: #f6a85a;
     --sample: #5fd4e8;
+    --cttc: #f472b6;
+    --cage-current: #60a5fa;
+    --cage-kept: #f472b6;
   }
 }
 
@@ -165,6 +172,141 @@ body.wide-layout .cage-viewer-container { height: min(48vh, 600px); }
 .cage-viewer-part3-controls:not(:empty) { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 0.8rem; }
 .cage-viewer-part3-controls .radio-group { gap: 14px; }
 .cage-viewer-part3-controls label { font-size: 0.8rem; }
+/* Load tests (app.js renderLoadTestPart): the rollcage app's last part. */
+.load-test-part p { margin: 6px 0; }
+.load-test-intro { color: var(--muted); }
+.load-test-disclaimer { margin: 4px 0 10px !important; }
+.load-test-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.load-test-row-label { min-width: 4.5em; font-weight: 600; font-size: 0.85rem; }
+.load-test-seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.load-test-muted { color: var(--muted); font-size: 0.85rem; }
+.load-test-what { color: var(--muted); font-size: 0.85rem; margin-top: 10px !important; }
+.load-test-result { margin-top: 6px; }
+.load-test-scale { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.85rem; }
+.load-test-scale input[type="range"] { width: 220px; max-width: 60vw; }
+.load-test-scale-label { min-width: 6.5em; font-variant-numeric: tabular-nums; }
+.load-test-force { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 0.85rem; }
+.load-test-force-slider { position: relative; padding-bottom: 16px; }
+.load-test-force-slider input[type="range"] { width: 280px; max-width: 60vw; display: block; }
+/* The test's own load, under the slider (approx.: a range's thumb travels a little less than its width). */
+.load-test-force-mark { position: absolute; bottom: 0; transform: translateX(-50%); font-size: 0.7rem; color: var(--accent); white-space: nowrap; }
+.load-test-force-mark::before { content: ""; position: absolute; left: 50%; top: -5px; width: 2px; height: 6px; background: var(--accent); }
+.load-test-controls select { margin-left: 4px; }
+.load-test-anim { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 0.85rem; }
+.load-test-anim input[type="range"] { width: 200px; max-width: 50vw; }
+.load-test-step-label { min-width: 15em; color: var(--muted); }
+/* The kept cage's view (app.js loadTestCompareBox). */
+.load-test-compare { margin-top: 12px; }
+.load-test-compare-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.load-test-compare-head .btn { margin-left: auto; }
+.load-test-kept-info { margin: 6px 0; font-size: 0.85rem; }
+.load-test-library-pick { margin-left: 6px; }
+.load-test-compare-view { position: relative; height: 340px; border-radius: var(--radius); overflow: hidden; background: #1b1e22; }
+.load-test-compare-view canvas { display: block; }
+.load-test-busy { color: var(--muted); font-style: italic; }
+.load-test-error { color: var(--fail); }
+.load-test-big { margin-top: 6px; }
+.load-test-value { font-size: 1.4rem; font-weight: 700; }
+.load-test-meter { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin-top: 6px; }
+.load-test-meter-fill { height: 100%; background: var(--pass); }
+.load-test-meter-fill.over { background: var(--fail); }
+.load-test-meter-labels { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.75rem; }
+.load-test-yield { color: var(--warn); }
+.load-test-over { color: var(--fail); font-weight: 600; }
+.load-test-value.over { color: var(--fail); }
+.load-test-break { color: var(--fail); }
+.load-test-dot { display: inline-block; width: 0.75em; height: 0.75em; border-radius: 50%; margin-right: 6px; vertical-align: -0.05em; }
+.load-test-dot.hinge { background: #f59e0b; }
+.load-test-dot.rupture { background: #ef4444; }
+.load-test-dot.buckle { background: #a855f7; }
+.load-test-dot.yield { background: #facc15; }
+/* each line in its mark's color, as on the 3D model (a shade darker on a light background) */
+.load-test-mark-hinge { color: #d97706; }
+.load-test-mark-rupture { color: #dc2626; }
+.load-test-mark-buckle { color: #9333ea; }
+.load-test-mark-yield { color: #a16207; }
+@media (prefers-color-scheme: dark) {
+  .load-test-mark-hinge { color: #f59e0b; }
+  .load-test-mark-rupture { color: #ef4444; }
+  .load-test-mark-buckle { color: #a855f7; }
+  .load-test-mark-yield { color: #facc15; }
+}
+.load-test-marks { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 6px; font-size: 0.8rem; color: var(--muted); }
+.load-test-controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.load-test-cage-name { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 4px; }
+/* Part 9: each cage's results in a box of its own, then which does better. */
+.load-test-result-box { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+.load-test-result-box > p { margin: 6px 0 0; }
+.load-test-verdict { border-color: var(--muted); }
+/* Comparing two cages: each one's color on its results' box and its 3D view. */
+.load-test-result-box.cage-current { border: 2px solid var(--cage-current); }
+.load-test-result-box.cage-kept { border: 2px solid var(--cage-kept); }
+.load-test-result-box.cage-current > .load-test-cage-name { color: var(--cage-current); }
+.load-test-result-box.cage-kept > .load-test-cage-name { color: var(--cage-kept); }
+.cage-viewer-container.load-test-current { border: 2px solid var(--cage-current); }
+.cage-viewer-container.load-test-current .cage-viewer-load-name { border-color: var(--cage-current); color: var(--cage-current); }
+/* (the whole box, its "Comparing with" header included -- as the current cage's view) */
+.load-test-compare.cage-kept { border: 2px solid var(--cage-kept); }
+.load-test-compare.cage-kept .load-test-compare-head strong { color: var(--cage-kept); }
+/* The report running: the page behind a veil, its progress in the middle. */
+.load-test-report-overlay { position: fixed; inset: 0; z-index: 2000; background: rgba(10, 12, 15, 0.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.load-test-report-box { max-width: 420px; width: 100%; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.load-test-report-box p { margin: 0; }
+/* Part 9: the tube colors (load or tubing) and each tubing spec's swatch. */
+.load-test-tubing { margin: 12px 0 8px; font-size: 0.85rem; }
+.load-test-tubing-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.load-test-tubing-cage { margin: 4px 0 2px; }
+.load-test-tubing-name { font-weight: 600; margin: 4px 0 2px; }
+.load-test-tubing-item { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+.load-test-tubing-swatch { width: 26px; height: 8px; border-radius: 4px; flex: none; box-shadow: 0 0 0 1px rgba(127, 127, 127, 0.55); }
+/* Part 9, all simulations: by "Where" in collapsible sections, a test a line. */
+.load-test-all { margin: 8px 0; flex-basis: 100%; }
+.load-test-all-group { border: 1px solid var(--border); border-radius: 8px; margin: 6px 0; padding: 4px 8px; }
+.load-test-all-group > summary { cursor: pointer; padding: 4px 0; }
+.load-test-all-item { display: grid; grid-template-columns: 3.2em minmax(8em, 1.6fr) minmax(7em, 1fr) minmax(9em, 1.2fr); gap: 8px; align-items: baseline; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 6px; padding: 4px 6px; color: var(--ink); font: inherit; font-size: 0.85rem; cursor: pointer; }
+.load-test-all-item:hover { background: var(--info-bg); }
+.load-test-all-item.on { border-color: var(--cage-current); background: var(--info-bg); }
+.load-test-all-num { color: var(--muted); }
+/* running: the test being run in red, those still to run dimmed */
+.load-test-all-running { color: var(--fail); font-weight: 600; margin: 4px 0; }
+.load-test-all-item.running { border-color: var(--fail); background: var(--fail-bg); color: var(--fail); font-weight: 600; cursor: default; }
+.load-test-all-item.pending { opacity: 0.5; cursor: default; }
+div.load-test-all-item:not(.running):not(.pending) { cursor: default; }
+.load-test-all-count.ok { color: var(--pass); }
+.load-test-all-count.over { color: var(--fail); }
+.load-test-all-status { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+/* Two cages: each test's result for both, in the cages' colors. */
+.load-test-all-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.85rem; margin: 4px 0; }
+.load-test-all-cage { font-weight: 600; padding-left: 8px; border-left: 4px solid; }
+.load-test-all-cage.cage-current, .load-test-all-line.cage-current, .load-test-all-counts.cage-current { border-color: var(--cage-current); }
+.load-test-all-cage.cage-kept, .load-test-all-line.cage-kept, .load-test-all-counts.cage-kept { border-color: var(--cage-kept); }
+.load-test-all-cage.cage-current { color: var(--cage-current); }
+.load-test-all-cage.cage-kept { color: var(--cage-kept); }
+.load-test-all-counts.cage-current, .load-test-all-counts.cage-kept { border-left: 3px solid; padding-left: 5px; margin-left: 8px; }
+.load-test-all-item.two { grid-template-columns: 3.2em minmax(8em, 1.4fr) minmax(14em, 2.2fr) auto; }
+.load-test-all-both { display: flex; flex-direction: column; gap: 2px; }
+.load-test-all-line { display: grid; grid-template-columns: minmax(6em, 1fr) minmax(8em, 1.2fr); gap: 8px; align-items: baseline; border-left: 3px solid; padding-left: 6px; }
+.load-test-all-replay { padding: 1px 8px; white-space: nowrap; }
+/* the summary's "Why": what differs between the two, and why it shows */
+.load-test-why { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+.load-test-why p { margin: 4px 0 0; color: var(--muted); }
+.load-test-all-status.ok { color: var(--pass); }
+.load-test-all-status.over { color: var(--fail); }
+.load-test-all-status.muted { color: var(--muted); }
+@media (max-width: 560px) { .load-test-all-item, .load-test-all-item.two { grid-template-columns: 2.6em 1fr; } .load-test-all-item > .load-test-all-head, .load-test-all-item > .load-test-all-status, .load-test-all-both { grid-column: 2; } }
+.load-test-report-row { margin: 6px 0 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.load-test-compare-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.load-test-compare-actions .load-test-library-pick { margin-left: 0; }
+.load-test-controls label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; }
+.load-test-controls input[type="number"] { width: 5.5em; }
+.load-test-legend { margin-top: 10px; }
+.load-test-legend-bar { display: block; height: 8px; border-radius: 4px;
+  background: linear-gradient(90deg, rgb(46,184,89) 0%, rgb(140,204,64) 33%, rgb(250,204,51) 50%, rgb(242,77,51) 66.7%, rgb(179,64,217) 100%); }
+.load-test-legend-labels { position: relative; height: 1.2em; color: var(--muted); font-size: 0.72rem; }
+.load-test-legend-labels span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.load-test-legend-labels span:first-child { transform: none; }
+.load-test-legend-labels span:last-child { transform: translateX(-100%); }
+.load-test-notes { color: var(--muted); font-size: 0.75rem; }
 .cage-viewer-hint {
   /* Too little room for this at floating-widget width -- the button
      titles/tooltips still cover drag/scroll/pan. */
@@ -242,6 +384,16 @@ body.wide-layout .cage-viewer-container { height: min(48vh, 600px); }
    never collide. */
 .cage-viewer-badges { position: absolute; top: 8px; left: 8px; right: 60px; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
 .cage-viewer-badges > * { pointer-events: auto; }
+/* Part 9's numbers on the model (app.js syncLoadTestViewer). */
+.cage-viewer-load-info { flex-basis: 100%; align-self: flex-start; background: rgba(20, 22, 26, 0.85); color: #e7eaee; border-radius: 8px; padding: 4px 10px; font-size: 0.85rem; width: fit-content; max-width: 100%; }
+.cage-viewer-load-info.over { color: #ff8b83; }
+.cage-viewer-load-info[hidden] { display: none; }
+/* Part 9: the cage's name in place of the Frog Safety score and compliance. */
+.cage-viewer-badges.load-test-on > #cageViewerSafetyScore,
+.cage-viewer-badges.load-test-on > #cageViewerCompliance { display: none; }
+/* (on the model's dark background in either theme) */
+.cage-viewer-badges .cage-viewer-load-name { cursor: default; color: #e7eaee; border-color: #9aa4b2; }
+.cage-viewer-load-name[hidden] { display: none; }
 /* The badge whose part shows below the model (wide layout). */
 .cage-viewer-safety-score.badge-current { box-shadow: 0 0 0 2px var(--accent); }
 .cage-viewer-safety-score {
@@ -941,10 +1093,18 @@ textarea { resize: vertical; min-height: 50px; }
   padding: 16px 18px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
 }
+/* On a wide screen (the 2-column layout) the library takes the page's width. */
+body.wide-layout #library-dialog { max-width: 2060px; }
 .confirm-dialog { max-width: 440px; margin-top: 80px; }
 .confirm-dialog h2 { margin: 0 0 8px; }
 .confirm-dialog p { margin: 0 0 12px; color: var(--muted); }
 .confirm-dialog-actions { justify-content: flex-end; }
+.whats-new-dialog { max-width: 520px; }
+.whats-new-tag { display: inline-block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--accent, #2563eb); margin-bottom: 4px; }
+.whats-new-list { margin: 0 0 12px; padding-left: 20px; color: var(--muted); }
+.whats-new-list li { margin-bottom: 6px; }
+.whats-new-list strong { color: var(--text, inherit); }
+.whats-new-note { font-size: 13px; }
 .load-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .load-dialog-header h2 { margin: 0; }
 .library-search { width: 100%; box-sizing: border-box; margin-bottom: 10px; }
@@ -985,7 +1145,9 @@ textarea { resize: vertical; min-height: 50px; }
 .video-frame-role-btn:disabled { opacity: 0.5; cursor: default; }
 .library-current { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; margin-top: 6px; }
 .library-current-card { display: flex; flex-direction: column; gap: 4px; padding: 8px; width: 280px; max-width: 100%; border: 2px solid var(--accent); border-radius: var(--radius); background: var(--info-bg); }
-.library-current-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+/* 3 columns of buttons, stacking when there's no room (a phone) */
+.library-current-actions { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: flex-start; }
+.library-actions-col { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .library-current-unsaved { color: var(--warn); }
 .session-bar-unsaved { font: inherit; font-size: 0.75rem; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn); border-radius: 999px; padding: 1px 8px; white-space: nowrap; cursor: pointer; }
 .session-bar-unsaved:hover { filter: brightness(1.15); }
@@ -999,7 +1161,22 @@ textarea { resize: vertical; min-height: 50px; }
 .library-section-templates { --section: var(--template); }
 .library-section-kit { --section: var(--kit); }
 .library-section-sample { --section: var(--sample); }
+.library-section-cttc { --section: var(--cttc); }
 .library-section-current .library-current-card { border-color: var(--section); }
+/* The templates' tabs (design templates / kits / real world samples), each in its section's color. */
+.library-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 2px; }
+.library-tab { --tab: var(--template); display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+.library-tab:hover { color: var(--tab); border-color: var(--tab); }
+.library-tab.active { color: var(--tab); border-color: var(--tab); background: color-mix(in srgb, var(--tab) 16%, transparent); }
+.library-tab-saved { --tab: var(--pass); }
+.library-tab-kit { --tab: var(--kit); }
+.library-tab-sample { --tab: var(--sample); }
+.library-tab-cttc { --tab: var(--cttc); }
+.library-tab-short { display: none; }
+.library-tabs.compact .library-tab-long { display: none; }
+.library-tabs.compact .library-tab-short { display: inline; }
+.library-tab-count { font-size: 0.75rem; font-weight: 600; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--tab) 22%, transparent); }
 .picture-coverage { margin: 16px 0 8px; padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--border); }
 .picture-coverage.incomplete { border-color: var(--warn); background: var(--warn-bg); }
 .picture-coverage.complete { border-color: var(--pass); background: var(--pass-bg); }
@@ -1279,3 +1456,10 @@ img.gusset-loc-shot { cursor: zoom-in; }
 .reviews-history small { color: var(--muted); }
 .reviews-sub { margin-top: 16px !important; color: var(--muted); }
 .reviews-foot { font-size: 0.8rem; color: var(--muted); margin: 14px 0 0; }
+
+/* The Snapshot button's choice when comparing two cages in the load test. */
+.snapshot-menu { position: absolute; z-index: 50; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--panel, #fff); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.25); min-width: 12em; }
+.snapshot-menu .btn { text-align: left; white-space: nowrap; max-width: 22em; overflow: hidden; text-overflow: ellipsis; }
+
+/* Part 9 while it's in review (only reviewers see it). */
+.load-test-review-note { margin: 0 0 10px; padding: 8px 10px; border: 1px solid #d97706; border-radius: 8px; background: rgba(217, 119, 6, 0.10); font-size: 0.9rem; }

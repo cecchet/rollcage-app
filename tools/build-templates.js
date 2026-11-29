@@ -45,31 +45,42 @@ const NINE_HIO_VIDEOS = {
 const NHRA_850 = { org: "nhra-sportsman-et", orgClass: "et-750-999" };
 
 // Listed in library order, grouped into the library's sections by `group`:
-// "design" (Design templates), "kit" (Rollcage kits -- based on a vendor's
+// "design" (Design templates), "cttc" (Climb to the Clouds -- its rulebook's example cages), "kit" (Rollcage kits -- based on a vendor's
 // kit: the card links to its product page, with a snapshot of that page as
 // thumbnail) and "sample" (Race car samples -- real cars' exports). All of
 // them behave as templates. `name` overrides the export's own vehicle name.
 // `withPictures`: the export's own rollcage pictures (with their tags) and
 // vehicle photos are extracted to images/templates/<id>/ and loaded when
 // starting from it.
+const NO_CAR = ["vehicle_manufacturer", "vehicle_model", "vehicle_year", "vehicle_builder", "vehicle_weight"];
+// The CTTC cages: scored against SCCNH's Climb to the Clouds rules, for a
+// 3000 lb car (their weight kept).
+const CTTC = { group: "cttc", org: "sccnh-climb-to-the-clouds", ownTubeSpecs: true, dropAnswers: ["vehicle_manufacturer", "vehicle_model", "vehicle_year", "vehicle_builder"] };
 const TEMPLATES = [
-  { group: "design", id: "half-rollcage", file: "Rollbar _ half rollcage.json", org: "gridlife-hpde" },
-  // A generic design -- the sample car's own vehicle details (an Audi RS4)
-  // are left out; its measurements stay.
-  {
-    group: "design", id: "rally-cage-double-v", file: "Rally cage 1.json", name: "FIA Article 253 App J cage",
-    dropAnswers: ["vehicle_manufacturer", "vehicle_model", "vehicle_year", "vehicle_builder", "vehicle_weight"],
-  },
+  // A generic design: Rally cage 1.json without its optional bars (see
+  // build-cttc-samples.js) -- the sample car's own vehicle details (an Audi
+  // RS4) are left out; its measurements stay.
+  { group: "design", id: "rally-cage-double-v", file: "Rally cage 1.json", name: "FIA Article 253 App J cage", dropAnswers: NO_CAR },
   { group: "design", id: "road-racing-basic", file: "Road racing basic cage.json" },
   // The Datsun 240Z kit's cage (below) as a generic design: without the
   // kit's pictures or link, or the car's own details.
-  {
-    group: "design", id: "nhra-drag-racing", file: "CageKits Datsun 240Z NHRA.json", name: "NHRA Drag racing cage", ...NHRA_850,
-    dropAnswers: ["vehicle_manufacturer", "vehicle_model", "vehicle_year", "vehicle_builder", "vehicle_weight"],
-  },
+  { group: "design", id: "nhra-drag-racing", file: "CageKits Datsun 240Z NHRA.json", name: "NHRA Drag racing cage", ...NHRA_850, dropAnswers: NO_CAR },
+  { group: "design", id: "half-rollcage", file: "Rollbar _ half rollcage.json", org: "gridlife-hpde" },
   // Everything one should not do (see build-kit-samples.js) -- shows every
   // warning the app gives, for the lowest Frog Safety score.
   { group: "design", id: "worst-cage", file: "Worst cage.json", name: "Worst cage", subtitle: "Everything you should not do in a rollcage" },
+  // The Climb to the Clouds rulebook's example cages (Annex A: roll cage A,
+  // A.2.1, and roll cage B, A.3.1), and roll cage A as the full FIA cage
+  // with its optional bars -- see build-cttc-samples.js. In DOM
+  // tubing 1.75" x .095" primary and 1.5" x .095" secondary, with primary
+  // and secondary bars as A.1.7.1 sets them.
+  { ...CTTC, id: "cttc-roll-cage-a1", orgClass: "A", file: "CTTC Roll cage A1.json", subtitle: "Roll cage A, example 1: 253-14 + 253-22, 253-9 X door bars with sill bars" },
+  { ...CTTC, id: "cttc-roll-cage-a2", orgClass: "A", file: "CTTC Roll cage A2.json", subtitle: "Roll cage A, example 2: 253-12 + 253-21, 253-9 X door bars without sill bars" },
+  { ...CTTC, id: "cttc-roll-cage-b1", orgClass: "B", file: "CTTC Roll cage B1.json", subtitle: "Roll cage B, example 1: 253-7 X, 253-12 roof X, 253-8 door bars" },
+  { ...CTTC, id: "cttc-roll-cage-b2", orgClass: "B", file: "CTTC Roll cage B2.json", subtitle: "Roll cage B, example 2: single diagonals, 2 roof gussets, 253-8 door bars" },
+  { ...CTTC, id: "cttc-roll-cage-b3", orgClass: "B", file: "CTTC Roll cage B3.json", subtitle: "Roll cage B, example 3: right-hand drive, 4 roof corner gussets, 253-9 X door bars" },
+  // (last: the drift cage -- roll cage A with every optional bar)
+  { ...CTTC, id: "cttc-roll-cage-a-optional", orgClass: "A", file: "CTTC Roll cage A optional bars.json", subtitle: "Roll cage A as the full FIA cage, with harness, 253-17, 253-18, 253-25, dash, temple and windscreen bars" },
   {
     group: "kit", id: "subaru-gc-broken-motorsports", file: "Broken Motorsports Subaru GC.json",
     source: { label: "Broken Motorsports", url: "https://bleedingtarmac.com/products/broken-motorsports-subaru-gc-roll-cage-kit", thumbnail: "images/templates/subaru-gc-broken-motorsports.jpg" },

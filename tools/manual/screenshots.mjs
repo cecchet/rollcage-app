@@ -22,10 +22,11 @@ export default async function (a) {
   await a.eval(`${wait(500)} const exit = [...document.querySelectorAll('button')].find(b => /Exit the tutorial/.test(b.textContent)); if (exit) exit.click();
     ${wait(500)} if (!document.getElementById('library-dialog')) ${click("/^Rollcage library$/")} ${wait(3000)}`);
   await a.shot("01-library");
-  await a.eval(`[...document.querySelectorAll('.library-section-sample .load-dialog-card')].find(c => /RS4 Rally car/.test(c.textContent)).click(); ${wait(500)}
+  await a.eval(`document.querySelector('.library-tab-sample').click(); ${wait(500)}
+    [...document.querySelectorAll('.library-section-sample .load-dialog-card')].find(c => /RS4 Rally car/.test(c.textContent)).click(); ${wait(500)}
     document.querySelector('.load-dialog-card.selected').scrollIntoView({ block: 'center' }); ${wait(800)}`);
   await a.shot("02-library-samples");
-  await a.eval(`${click("/^Start from template$/")} ${wait(3500)}`);
+  await a.eval(`${click("/^Load this template$/")} ${wait(3500)}`);
 
   // The main screen, on Part 1.
   await a.eval(pickPart(1));
@@ -77,11 +78,11 @@ export default async function (a) {
   await a.eval(mark(`document.querySelector('.library-section-current')`, "shot-current"));
   await a.shot("41-library-current", "#shot-current", 8);
   await a.eval(`${click("/^Save$/", "document.getElementById('library-current')")} ${wait(1500)}`);
-  await a.eval(`[...document.querySelectorAll('.library-section-saved .load-dialog-card')][0].click(); ${wait(1500)}`);
+  await a.eval(`document.querySelector('.library-tab-saved').click(); ${wait(600)} [...document.querySelectorAll('.library-section-saved .load-dialog-card')][0].click(); ${wait(1500)}`);
   await a.eval(mark(`document.querySelector('.library-section-saved')`, "shot-saved"));
   await a.shot("42-library-saved", "#shot-saved", 8);
   // Its 3D print dialog.
-  await a.eval(`${click("/^3D print$/", "document.querySelector('.library-section-saved')")} ${wait(2500)}`);
+  await a.eval(`${click("/^\.3mf 3D print file$/", "document.querySelector('.library-section-saved')")} ${wait(2500)}`);
   await a.shot("45-print", ".confirm-dialog", 10);
   await a.eval(`${click("/^Cancel$/", "document.querySelector('.confirm-dialog')")} ${wait(500)}`);
   // Save as.

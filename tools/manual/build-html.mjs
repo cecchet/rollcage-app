@@ -20,6 +20,9 @@ const IMAGES = [
   ["Part 7 with", "37-part7.png"], ["Part 8:", "38-part8.png"], ["Currently editing:", "41-library-current.png"],
   ["Save as a new rollcage", "43-save-as.png"], ["A saved rollcage selected", "42-library-saved.png"],
   ["The 3D print dialog", "45-print.png"], ["On a wide screen", "46-wide.png"],
+  ["Part 9, one simulation", "50-part9.png"], ["Part 9 comparing two cages", "51-part9-compare.png"],
+  ["The result boxes of the two cages", "52-part9-results.png"], ["Part 9, all the simulations", "53-part9-all.png"],
+  ["One of the simulations picked", "54-part9-all-picked.png"],
 ];
 // Narrow screenshots (dialogs, a single card) shown at their own size.
 const NARROW = new Set(["12-part1-picture-card.png", "43-save-as.png", "44-unsaved.png", "45-print.png"]);

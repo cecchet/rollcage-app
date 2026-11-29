@@ -224,6 +224,7 @@
   let target, radius, theta, phi, roll;
   const meshes = {}; // filename -> THREE.Mesh
   const ghostFiles = new Set(); // files applyState() last drew as dim ghosts (see snapshot())
+  const litFiles = new Set(); // files applyState() last drew in color (see stressGeometry())
   let loadedCount = 0;
   let onReadyCbs = [];
   let ready = false;
@@ -233,6 +234,7 @@
   // Re-runs the hover hit-test at the cursor's last position -- set up in
   // init() (it needs the renderer/raycaster). See refreshHover().
   let rehover = null;
+  let attachOrbit = null; // set by init: (canvas) => that canvas also turns the camera
 
   function colorToRGB(color) {
     const c = new THREE.Color(color);
@@ -328,10 +330,11 @@
         }, CLICK_WINDOW_MS);
       }
     }
-    renderer.domElement.addEventListener("mousedown", (e) => {
+    function startMouse(e) {
       dragging = true; lastX = e.clientX; lastY = e.clientY; dragButton = e.button;
       downX = e.clientX; downY = e.clientY; moved = false;
-    });
+    }
+    renderer.domElement.addEventListener("mousedown", startMouse);
     window.addEventListener("mouseup", (e) => {
       dragging = false;
       // A plain left click that didn't drag (rotate/pan) selects whichever
@@ -370,12 +373,14 @@
     let tLastX = 0, tLastY = 0, tDownX = 0, tDownY = 0, tMoved = false, tPinchDist = 0;
     function touchDist(t0, t1) { return Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY); }
     function touchMid(t0, t1) { return { x: (t0.clientX + t1.clientX) / 2, y: (t0.clientY + t1.clientY) / 2 }; }
-    renderer.domElement.addEventListener("touchstart", (e) => {
+    // other: a touch on another canvas (the load test's comparison view),
+    // which turns this camera but never selects a part.
+    function startTouch(e, other) {
       if (e.touches.length === 1) {
         touchMode = "rotate";
         tLastX = tDownX = e.touches[0].clientX;
         tLastY = tDownY = e.touches[0].clientY;
-        tMoved = false;
+        tMoved = !!other;
       } else if (e.touches.length >= 2) {
         touchMode = "pan-zoom";
         tPinchDist = touchDist(e.touches[0], e.touches[1]);
@@ -384,7 +389,8 @@
         tMoved = true; // a 2-finger gesture never counts as a tap-to-select
       }
       e.preventDefault();
-    }, { passive: false });
+    }
+    renderer.domElement.addEventListener("touchstart", (e) => startTouch(e, false), { passive: false });
     window.addEventListener("touchmove", (e) => {
       if (!touchMode) return;
       if (touchMode === "rotate" && e.touches.length === 1) {
@@ -443,13 +449,15 @@
     // Shared by click/double-click and hover below -- finds whichever
     // visible mesh (if any) is under clientX/clientY and how far along its
     // own axis the hit landed.
-    function raycastPart(clientX, clientY) {
+    // forHover: also the load test's drawing (its bars named, not clicked).
+    function raycastPart(clientX, clientY, forHover) {
       const rect = renderer.domElement.getBoundingClientRect();
       const mouse = new THREE.Vector2(
         ((clientX - rect.left) / rect.width) * 2 - 1,
         -((clientY - rect.top) / rect.height) * 2 + 1
       );
       raycaster.setFromCamera(mouse, camera);
+      if (stressGroup) return forHover && stressPick ? stressPick(raycaster) : null;
       const visibleMeshes = Object.values(meshes).filter((m) => m.visible);
       const hits = raycaster.intersectObjects(visibleMeshes);
       if (!hits.length) return null;
@@ -473,7 +481,7 @@
     renderer.domElement.addEventListener("mousemove", (e) => {
       lastPointer = { x: e.clientX, y: e.clientY };
       if (dragging || !partHoverCb) return;
-      const hit = raycastPart(e.clientX, e.clientY);
+      const hit = raycastPart(e.clientX, e.clientY, true);
       partHoverCb(hit ? hit.file : null, hit ? hit.frac : null, e.clientX, e.clientY);
     });
     renderer.domElement.addEventListener("mouseleave", () => {
@@ -482,15 +490,36 @@
     });
     rehover = () => {
       if (!lastPointer || dragging || !partHoverCb) return;
-      const hit = raycastPart(lastPointer.x, lastPointer.y);
+      const hit = raycastPart(lastPointer.x, lastPointer.y, true);
       partHoverCb(hit ? hit.file : null, hit ? hit.frac : null, lastPointer.x, lastPointer.y);
     };
     renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
-    renderer.domElement.addEventListener("wheel", (e) => {
+    function onWheel(e) {
       radius = Math.max(10, Math.min(5000, radius * (e.deltaY > 0 ? 1.1 : 0.9)));
       updateCamera();
       e.preventDefault();
-    }, { passive: false });
+    }
+    renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
+    // The same rotate / pan / zoom from another canvas showing this camera's
+    // view (the load test's comparison view): moving either moves both.
+    // pick(raycaster, the view's camera): its bar under the cursor, named by
+    // the hover callback with view "compare".
+    attachOrbit = (el, pick) => {
+      el.addEventListener("mousedown", startMouse);
+      if (pick) {
+        el.addEventListener("mousemove", (e) => {
+          if (dragging || !partHoverCb) return;
+          const rect = el.getBoundingClientRect();
+          raycaster.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), pick.camera());
+          const hit = pick.at(raycaster);
+          partHoverCb(hit ? hit.file : null, hit ? hit.frac : null, e.clientX, e.clientY, "compare");
+        });
+        el.addEventListener("mouseleave", () => { if (partHoverCb) partHoverCb(null, null, 0, 0, "compare"); });
+      }
+      el.addEventListener("touchstart", (e) => startTouch(e, true), { passive: false });
+      el.addEventListener("wheel", onWheel, { passive: false });
+      el.addEventListener("contextmenu", (e) => e.preventDefault());
+    };
 
     window.addEventListener("resize", resize);
 
@@ -756,7 +785,11 @@
 
     function animate() {
       requestAnimationFrame(animate);
+      const now = performance.now();
+      stressAnim.tick(now);
+      if (stressUpdate) stressUpdate(now);
       renderer.render(scene, camera);
+      renderCompare(now);
     }
     animate();
   }
@@ -882,6 +915,7 @@
         const spec = fileColorMap[file];
         const dz = Z_FIXUPS[file] || 0;
 
+        if (spec && spec !== "hidden") litFiles.add(file); else litFiles.delete(file);
         if (spec === "hidden" || (!spec && !showGhostBars)) {
           // Fully remove it from rendering, rather than opacity 0 -- a
           // transparent-but-present mesh still writes to the depth buffer
@@ -966,6 +1000,8 @@
         }
         colorAttr.needsUpdate = true;
       });
+      // (The load test's view stands in for the model while it's shown.)
+      if (stressGroup) Object.keys(meshes).forEach((f) => { meshes[f].visible = false; });
     });
   }
 
@@ -2497,6 +2533,11 @@
   // the viewer's watermark -- a PNG data URL, or null before the model has
   // loaded or while it has no size.
   function viewImage() {
+    const out = viewCanvas();
+    return out ? out.toDataURL("image/png") : null;
+  }
+  // The same, as a canvas (null before the model has drawn).
+  function viewCanvas() {
     if (!ready || !renderer || !renderer.domElement.width || !renderer.domElement.height) return null;
     const ratio = renderer.getPixelRatio();
     const k = 2;
@@ -2516,7 +2557,25 @@
     }
     renderer.setPixelRatio(ratio);
     renderer.render(scene, camera);
-    return out.toDataURL("image/png");
+    return out;
+  }
+  // The load test's second view (the cage kept for comparison) as a canvas,
+  // at twice its pixels like viewCanvas -- null when it isn't showing.
+  function compareCanvas() {
+    if (!compare || !compare.w || !compare.h) return null;
+    const r = compare.renderer, ratio = r.getPixelRatio(), k = 2;
+    r.setPixelRatio(k);
+    r.setSize(compare.w, compare.h, false);
+    syncCompareCamera(compare.w, compare.h);
+    r.render(compare.scene, compare.camera);
+    const out = document.createElement("canvas");
+    out.width = r.domElement.width;
+    out.height = r.domElement.height;
+    out.getContext("2d").drawImage(r.domElement, 0, 0);
+    r.setPixelRatio(ratio);
+    r.setSize(compare.w, compare.h, false);
+    r.render(compare.scene, compare.camera);
+    return out;
   }
   // The cage to 3D-print (print_3mf.js): every part showing in its own color -- not the ghost
   // bars, not the occupants -- as it's placed right now (leans, angles, junction offsets), in
@@ -2892,7 +2951,501 @@
   // The camera's current angle (radians), for snapshot's opts.angle.
   function getAngle() { return { theta, phi, roll }; }
 
-  window.CageView = { getAngle, setGussets, setHoles, setVisible, resize, init, applyState, refreshHover, setMeshTransforms, resetView, setOrbit, onReady, onPartClick, onPartDoubleClick, onPartHover, setDriverMirrored, getMeshAxisBounds, getAllFiles, setGaps, focusShots, setDoorBends, setMainHoopLean, setBackstayAngle, setFrontRollbarAngle, setJunctionOffsets, getModeledBackstayAngle, setBackground, resetBackground, snapshot, viewImage, printParts };
+  // ---- Load test view (stress.js) ----
+  // What the load test works from, in mm: the lit tubes' triangles (as
+  // printParts, without gussets, plates or occupants) and the mounting
+  // plates' boxes (drawn or not: the cage is fixed at its feet).
+  function stressGeometry() {
+    if (!ready) return null;
+    // (Lit as applyState last drew them -- not mesh.visible, which the load test's own view turns off.)
+    const tubes = [];
+    const v = new THREE.Vector3();
+    Object.keys(meshes).forEach((file) => {
+      if (!litFiles.has(file) || /gusset|^Foot |\.virtual$|^(Driver|Codriver)/i.test(file)) return;
+      const m = meshes[file];
+      m.updateMatrixWorld(true);
+      const pos = m.geometry.attributes.position, idx = m.geometry.index;
+      const count = idx ? idx.count : pos.count;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        v.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(m.matrixWorld);
+        positions[i * 3] = v.x * 10; positions[i * 3 + 1] = v.y * 10; positions[i * 3 + 2] = v.z * 10;
+      }
+      tubes.push({ file, positions });
+    });
+    const feet = FOOT_LOCATIONS.filter((l) => meshes[l.plateFile]).map((l) => {
+      const m = meshes[l.plateFile];
+      m.updateMatrixWorld(true);
+      const bb = new THREE.Box3().setFromObject(m);
+      return { row: l.row, min: [bb.min.x * 10, bb.min.y * 10, bb.min.z * 10], max: [bb.max.x * 10, bb.max.y * 10, bb.max.z * 10] };
+    });
+    // (The lit gussets by name: one to the car's A-pillar makes that tube stronger.)
+    const gussets = [...litFiles].filter((f) => /gusset/i.test(f));
+    // ...and where each sits (its box, mm): a gusset stiffens the joint it's welded into.
+    const gussetBoxes = gussets.filter((f) => meshes[f]).map((f) => {
+      const m = meshes[f];
+      m.updateMatrixWorld(true);
+      const bb = new THREE.Box3().setFromObject(m);
+      return { file: f, min: [bb.min.x * 10, bb.min.y * 10, bb.min.z * 10], max: [bb.max.x * 10, bb.max.y * 10, bb.max.z * 10] };
+    });
+    // ...and their shapes (triangles, mm), to draw them in the load test's view.
+    const gussetMeshes = gussets.filter((f) => meshes[f]).map((f) => {
+      const m = meshes[f];
+      m.updateMatrixWorld(true);
+      const pos = m.geometry.attributes.position, idx = m.geometry.index;
+      const count = idx ? idx.count : pos.count;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        v.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(m.matrixWorld);
+        positions[i * 3] = v.x * 10; positions[i * 3 + 1] = v.y * 10; positions[i * 3 + 2] = v.z * 10;
+      }
+      return { file: f, positions };
+    });
+    return { tubes, feet, gussets, gussetBoxes, gussetMeshes };
+  }
+  // The cage as the load test leaves it, in place of the model: each beam
+  // element a tube colored by its stress (green to red at yield, purple
+  // past it), its deflection exaggerated by `scale` and, when animated,
+  // eased in and out like the load going on and off; the undeformed cage
+  // as thin lines, the stamp, the load's direction and the fixed feet.
+  // spec: { curves: [{ base, disp, util, r }] (mm), stamp: { center, dir,
+  // a, b, halfA, halfB, move }, fixed: [[x,y,z]...], scale, animate } -- or null to go back.
+  let stressGroup = null, stressUpdate = null, stressPick = null;
+  function utilColor(u) {
+    const stops = [[0, [0.18, 0.72, 0.35]], [0.5, [0.55, 0.8, 0.25]], [0.75, [0.98, 0.8, 0.2]], [1, [0.95, 0.3, 0.2]], [1.5, [0.7, 0.25, 0.85]]];
+    if (u >= 1.5) return stops[4][1];
+    for (let i = 1; i < stops.length; i++) {
+      if (u <= stops[i][0]) {
+        const [u0, c0] = stops[i - 1], [u1, c1] = stops[i], t = (u - u0) / (u1 - u0);
+        return [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t];
+      }
+    }
+    return stops[0][1];
+  }
+  // The load test's drawing of a cage (spec as showStress): { group, update(now) }.
+  // (Both views animate on one clock, so the kept cage moves with the current one.)
+  const stressClock = performance.now();
+  function buildStress(spec) {
+      const group = new THREE.Group();
+      const RAD = 10;
+      const curves = spec.curves;
+      // One mesh for every element's tube: (points along it) rings of RAD vertices.
+      let vCount = 0, iCount = 0;
+      curves.forEach((c) => { vCount += c.base.length * RAD; iCount += (c.base.length - 1) * RAD * 6; });
+      const pos = new Float32Array(vCount * 3), col = new Float32Array(vCount * 3);
+      const index = vCount > 65535 ? new Uint32Array(iCount) : new Uint16Array(iCount);
+      let vi = 0, ii = 0;
+      curves.forEach((c) => {
+        const start = vi;
+        c.base.forEach((_, k) => {
+          const rgb = utilColor(c.util[k]);
+          for (let j = 0; j < RAD; j++) { col[vi * 3] = rgb[0]; col[vi * 3 + 1] = rgb[1]; col[vi * 3 + 2] = rgb[2]; vi++; }
+        });
+        for (let k = 0; k < c.base.length - 1; k++) for (let j = 0; j < RAD; j++) {
+          const a = start + k * RAD + j, b = start + k * RAD + (j + 1) % RAD, c2 = a + RAD, d = b + RAD;
+          index[ii++] = a; index[ii++] = c2; index[ii++] = b;
+          index[ii++] = b; index[ii++] = c2; index[ii++] = d;
+        }
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      geo.setIndex(new THREE.BufferAttribute(index, 1));
+      const tubeMesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+      group.add(tubeMesh);
+      // Which tube a triangle belongs to (and where along it), for the bar
+      // name tooltip: pick(raycaster) -> { file, frac } or null.
+      const faceCurve = new Int32Array(iCount / 3), faceAlong = new Float32Array(iCount / 3);
+      let fi = 0;
+      curves.forEach((c, ci) => { const n = c.base.length; for (let k = 0; k < n - 1; k++) for (let j = 0; j < RAD * 2; j++) { faceCurve[fi] = ci; faceAlong[fi++] = (k + 0.5) / (n - 1); } });
+      const pick = (raycaster) => {
+        const hit = raycaster.intersectObject(tubeMesh)[0];
+        if (!hit || hit.faceIndex == null) return null;
+        const c = curves[faceCurve[hit.faceIndex]];
+        return c && c.file ? { file: c.file, frac: faceAlong[hit.faceIndex] } : null;
+      };
+
+      // The undeformed cage, as thin lines.
+      const linePts = [];
+      curves.forEach((c) => { for (let k = 0; k < c.base.length - 1; k++) linePts.push(...c.base[k].map((x) => x / 10), ...c.base[k + 1].map((x) => x / 10)); });
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(linePts), 3));
+      group.add(new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color: 0x9aa3ad, transparent: true, opacity: 0.55 })));
+
+      // The gussets (spec.gussets: { file, positions } in mm), in grey: each
+      // moves with the nearest point of the cage (where it's welded).
+      const GUSSET_COLOR = 0x6f7b8b;
+      const gussetMeshes = (spec.gussets || []).map((g) => {
+        const gg = new THREE.BufferGeometry();
+        const p = new Float32Array(g.positions.length);
+        let cx = 0, cy = 0, cz = 0;
+        const n = g.positions.length / 3;
+        for (let i = 0; i < g.positions.length; i += 3) {
+          p[i] = g.positions[i] / 10; p[i + 1] = g.positions[i + 1] / 10; p[i + 2] = g.positions[i + 2] / 10;
+          cx += g.positions[i]; cy += g.positions[i + 1]; cz += g.positions[i + 2];
+        }
+        cx /= n || 1; cy /= n || 1; cz /= n || 1;
+        gg.setAttribute("position", new THREE.BufferAttribute(p, 3));
+        gg.computeVertexNormals();
+        const mesh = new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ color: GUSSET_COLOR, side: THREE.DoubleSide }));
+        // (the nearest point along a tube: which curve, which point)
+        let best = null, bd = Infinity;
+        curves.forEach((c, ci) => c.base.forEach((b, k) => { const d = (b[0] - cx) ** 2 + (b[1] - cy) ** 2 + (b[2] - cz) ** 2; if (d < bd) { bd = d; best = [ci, k]; } }));
+        mesh.userData = { at: best };
+        group.add(mesh);
+        return mesh;
+      });
+
+      // The fixed feet.
+      (spec.fixed || []).forEach((p) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 2), new THREE.MeshLambertMaterial({ color: 0x3a3f46 }));
+        m.position.set(p[0] / 10, p[1] / 10, p[2] / 10 - 3);
+        group.add(m);
+      });
+
+      // The stamp (a plate 40 mm thick) and an arrow along the load.
+      let stampMesh = null, arrow = null;
+      const st = spec.stamp;
+      if (st) {
+        const dir = new THREE.Vector3(...st.dir).normalize();
+        const a = new THREE.Vector3(...st.a).normalize(), b = new THREE.Vector3(...st.b).normalize();
+        stampMesh = new THREE.Mesh(new THREE.BoxGeometry(st.halfA * 2 / 10, st.halfB * 2 / 10, 4),
+          new THREE.MeshLambertMaterial({ color: 0x8fb8ff, transparent: true, opacity: 0.45, depthWrite: false }));
+        stampMesh.matrixAutoUpdate = false;
+        const basis = new THREE.Matrix4().makeBasis(a, b, dir.clone().negate());
+        stampMesh.userData = { basis, center: new THREE.Vector3(...st.center).multiplyScalar(0.1), dir };
+        group.add(stampMesh);
+        arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(), 30, 0x8fb8ff, 8, 5);
+        group.add(arrow);
+        // The test's deflection limit (spec.limit, mm): where the plate's face
+        // would be once pushed that far -- a dashed outline a little bigger
+        // than the plate, seen through the tubes, with its distance. The
+        // plate's face reaching it is the limit reached; past it, beyond.
+        if (spec.limit > 0) {
+          const face = new THREE.Vector3(...st.center).multiplyScalar(0.1).addScaledVector(dir, (20 + spec.limit) / 10);
+          const ha = (st.halfA * 1.15) / 10, hb = (st.halfB * 1.15 + 15) / 10;
+          const corner = (x, y) => face.clone().addScaledVector(a, x).addScaledVector(b, y);
+          const ring = new THREE.BufferGeometry().setFromPoints([corner(-ha, -hb), corner(ha, -hb), corner(ha, hb), corner(-ha, hb), corner(-ha, -hb)]);
+          const line = new THREE.Line(ring, new THREE.LineDashedMaterial({ color: 0xf59e0b, dashSize: 2, gapSize: 1.2, depthTest: false, transparent: true, opacity: 0.95 }));
+          line.computeLineDistances();
+          line.renderOrder = 6;
+          group.add(line);
+          // (and a faint fill, the outline alone being a pixel wide)
+          const fill = new THREE.Mesh(new THREE.PlaneGeometry(ha * 2, hb * 2),
+            new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
+          fill.matrixAutoUpdate = false;
+          fill.matrix.makeBasis(a, b, dir).setPosition(face);
+          group.add(fill);
+          // Its label, beside the outline's corner.
+          const cv = document.createElement("canvas");
+          cv.width = 256; cv.height = 64;
+          const g2 = cv.getContext("2d");
+          g2.fillStyle = "rgba(20,22,26,0.8)";
+          g2.fillRect(0, 8, 256, 48);
+          g2.fillStyle = "#f59e0b";
+          g2.font = "bold 30px system-ui, sans-serif";
+          g2.textBaseline = "middle";
+          g2.fillText((spec.fia ? "FIA limit " : "Limit ") + spec.limit + " mm", 10, 33);
+          const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false, transparent: true }));
+          label.scale.set(32, 8, 1);
+          label.position.copy(corner(ha, hb)).addScaledVector(a, 17);
+          label.renderOrder = 7;
+          group.add(label);
+        }
+      }
+
+      // Past yield, where it happened: a plastic hinge (orange), a break (red,
+      // bigger), a buckled tube (purple), a tube stretching (yellow).
+      const MARK = { hinge: [0xf59e0b, 3.2], rupture: [0xef4444, 4.6], buckle: [0xa855f7, 4.2], yield: [0xfacc15, 2.6] };
+      const markMeshes = (spec.marks || []).map((m) => {
+        const [color, r] = MARK[m.kind] || MARK.hinge;
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12),
+          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: m.kind === "rupture" ? 0.9 : 0.75, depthTest: false }));
+        mesh.renderOrder = 5;
+        mesh.userData = m;
+        group.add(mesh);
+        return mesh;
+      });
+      const posAttr = geo.attributes.position, colAttr = geo.attributes.color;
+      const pcur = [], tan = new THREE.Vector3(), nrm = new THREE.Vector3(), bin = new THREE.Vector3(), ref = new THREE.Vector3();
+      // A recorded step's colors (or the final ones).
+      function colorize(fr) {
+        let v = 0;
+        curves.forEach((c, ci) => {
+          const ut = fr ? fr.util[ci] : c.util;
+          // (spec.fileColors: each tube in its tubing's color, turning to the
+          // load colors only where it's loaded -- from 40% of what it takes
+          // before bending for good, fully from 75%)
+          const own = spec.fileColors && spec.fileColors[c.file];
+          for (let k = 0; k < c.base.length; k++) {
+            const u = utilColor(ut[k]);
+            const w = own ? Math.max(0, Math.min(1, (ut[k] - 0.4) / 0.35)) : 1;
+            const rgb = own ? [own[0] + (u[0] - own[0]) * w, own[1] + (u[1] - own[1]) * w, own[2] + (u[2] - own[2]) * w] : u;
+            for (let j = 0; j < RAD; j++) { colAttr.array[v * 3] = rgb[0]; colAttr.array[v * 3 + 1] = rgb[1]; colAttr.array[v * 3 + 2] = rgb[2]; v++; }
+          }
+        });
+        colAttr.needsUpdate = true;
+      }
+      // The tubes where they are (at a recorded step, or the final state), deflection times s.
+      function place(s, fr) {
+        let v = 0;
+        curves.forEach((c, ci) => {
+          const n = c.base.length, r = c.r / 10, dp = fr ? fr.disp[ci] : c.disp;
+          for (let k = 0; k < n; k++) pcur[k] = [(c.base[k][0] + s * dp[k][0]) / 10, (c.base[k][1] + s * dp[k][1]) / 10, (c.base[k][2] + s * dp[k][2]) / 10];
+          for (let k = 0; k < n; k++) {
+            const p0 = pcur[Math.max(0, k - 1)], p1 = pcur[Math.min(n - 1, k + 1)];
+            tan.set(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]).normalize();
+            ref.set(0, 0, 1);
+            if (Math.abs(tan.z) > 0.9) ref.set(1, 0, 0);
+            nrm.crossVectors(ref, tan).normalize();
+            bin.crossVectors(tan, nrm);
+            for (let j = 0; j < RAD; j++) {
+              const ang = (j / RAD) * Math.PI * 2, ca = Math.cos(ang) * r, sa = Math.sin(ang) * r;
+              posAttr.setXYZ(v++, pcur[k][0] + nrm.x * ca + bin.x * sa, pcur[k][1] + nrm.y * ca + bin.y * sa, pcur[k][2] + nrm.z * ca + bin.z * sa);
+            }
+          }
+        });
+        markMeshes.forEach((mm, i) => {
+          const m = mm.userData;
+          let d = m.disp;
+          if (fr && fr.u && m.node != null) {
+            const at = (n) => [fr.u[3 * n], fr.u[3 * n + 1], fr.u[3 * n + 2]];
+            d = m.n2 != null ? at(m.node).map((x, c) => (x + at(m.n2)[c]) / 2) : at(m.node);
+          }
+          mm.visible = !fr || i < fr.marks;
+          mm.position.set((m.base[0] + s * d[0]) / 10, (m.base[1] + s * d[1]) / 10, (m.base[2] + s * d[2]) / 10);
+        });
+        gussetMeshes.forEach((gm) => {
+          const at = gm.userData.at;
+          if (!at) return;
+          const d = (fr ? fr.disp[at[0]] : curves[at[0]].disp)[at[1]];
+          gm.position.set((s * d[0]) / 10, (s * d[1]) / 10, (s * d[2]) / 10);
+        });
+        posAttr.needsUpdate = true;
+        geo.computeVertexNormals();
+        geo.computeBoundingSphere();
+        if (stampMesh) {
+          const ud = stampMesh.userData;
+          const c = ud.center.clone().addScaledVector(ud.dir, ((fr ? fr.s : st.move) * s) / 10);
+          stampMesh.matrix.copy(ud.basis).setPosition(c);
+          arrow.position.copy(c).addScaledVector(ud.dir, -32);
+        }
+      }
+      const scale = spec.scale || 1;
+      const frames = spec.frames && spec.frames.length ? spec.frames : null;
+      let update = null;
+      if (frames) {
+        // The recorded steps, as the shared animation (stressAnim) says.
+        let lastK = -1;
+        update = () => {
+          const k = Math.round(stressAnim.t * (frames.length - 1));
+          if (k === lastK) return;
+          lastK = k;
+          colorize(frames[k]);
+          place(scale, frames[k]);
+          if (spec.main) stressAnim.notify(k, frames);
+        };
+        update();
+      } else place(scale);
+      return { group, update, pick };
+  }
+  // The load test's animation, shared by both views: how far along the
+  // recorded steps (t, 0 to 1), playing or not, how fast. Plays through in
+  // about 4 s at speed 1, holds the end a moment, then starts over.
+  const stressAnim = {
+    t: 1, playing: true, speed: 1, last: 0, held: 0, n: 0, listeners: [],
+    tick(now) {
+      const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
+      this.last = now;
+      if (!this.playing || !stressUpdate) return;
+      if (this.t >= 1) {
+        this.held += dt;
+        if (this.held > 1) { this.t = 0; this.held = 0; }
+        return;
+      }
+      this.t = Math.min(1, this.t + (dt * this.speed) / 4);
+    },
+    notify(k, frames) {
+      this.n = frames.length;
+      const f = frames[k];
+      this.listeners.forEach((cb) => cb({ k, n: frames.length, s: f.s, R: f.R, playing: this.playing, speed: this.speed }));
+    },
+  };
+  // For app.js's controls.
+  function stressControl(cmd, value) {
+    const a = stressAnim, n = Math.max(2, a.n);
+    if (cmd === "play") { a.playing = true; if (a.t >= 1) { a.t = 0; a.held = 0; } }
+    else if (cmd === "pause") a.playing = false;
+    else if (cmd === "step") { a.playing = false; a.t = Math.max(0, Math.min(1, (Math.round(a.t * (n - 1)) + value) / (n - 1))); }
+    else if (cmd === "seek") { a.playing = false; a.t = Math.max(0, Math.min(1, value)); }
+    else if (cmd === "speed") a.speed = value;
+    else if (cmd === "listen") { a.listeners = [value]; }
+    // (Redraw now, and tell the controls.)
+    if (stressUpdate) stressUpdate(performance.now());
+    if (compare && compare.update) compare.update(performance.now());
+    a.listeners.forEach((cb) => cb({ k: Math.round(a.t * (n - 1)), n: a.n, playing: a.playing, speed: a.speed }));
+  }
+  function disposeGroup(g) { g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
+  function showStress(spec) {
+    onReady(() => {
+      if (stressGroup) {
+        scene.remove(stressGroup);
+        disposeGroup(stressGroup);
+        stressGroup = null;
+        stressUpdate = null;
+        stressPick = null;
+      }
+      if (!spec) return; // (app.js redraws the model with applyState)
+      Object.keys(meshes).forEach((f) => { meshes[f].visible = false; });
+      const built = buildStress(Object.assign({}, spec, { main: true }));
+      stressGroup = built.group;
+      stressUpdate = built.update;
+      stressPick = built.pick;
+      scene.add(stressGroup);
+    });
+  }
+  // A picture of the load test shown (showStress), at its last step, for a
+  // report: seen from opts.from (a direction, model axes: x to the rear, y
+  // to the right, z up), framed on the cage and drawn toward opts.focus (mm:
+  // where the load is applied). A JPEG data URL (maxWidth px wide at most),
+  // or null. The view is put back as it was.
+  function stressSnapshot(opts) {
+    if (!ready || !renderer || !stressGroup) return null;
+    const src = renderer.domElement;
+    if (!src.width || !src.height) return null;
+    const saved = { theta, phi, roll, radius, target: target.clone() };
+    // (Drawn bigger than the view -- 1400 x 1000 -- for a sharp picture.)
+    const size = renderer.getSize(new THREE.Vector2()), aspect0 = camera.aspect;
+    renderer.setSize(1400, 1000, false);
+    camera.aspect = 1.4;
+    camera.updateProjectionMatrix();
+    stressAnim.playing = false;
+    stressAnim.t = 1;
+    if (stressUpdate) stressUpdate(performance.now());
+    const v = new THREE.Vector3(...(opts.from || [1, -1, 1])).normalize();
+    theta = Math.atan2(v.y, v.x);
+    phi = Math.acos(Math.max(-1, Math.min(1, v.z)));
+    roll = 0;
+    stressGroup.updateMatrixWorld(true);
+    const sphere = new THREE.Sphere();
+    new THREE.Box3().setFromObject(stressGroup).getBoundingSphere(sphere);
+    const focus = opts.focus ? new THREE.Vector3(...opts.focus).multiplyScalar(0.1) : sphere.center;
+    target.copy(sphere.center).lerp(focus, 0.45);
+    const vFov = THREE.MathUtils.degToRad(camera.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+    radius = (sphere.radius / Math.sin(Math.min(vFov, hFov) / 2)) * (opts.zoom || 0.95);
+    updateCamera();
+    renderer.render(scene, camera);
+    // Cropped to the cage (the background trimmed, a small margin kept), as snapshot().
+    const full = document.createElement("canvas");
+    full.width = src.width; full.height = src.height;
+    const fctx = full.getContext("2d");
+    fctx.drawImage(src, 0, 0);
+    let crop = { x: 0, y: 0, w: full.width, h: full.height };
+    try {
+      const px = fctx.getImageData(0, 0, full.width, full.height).data;
+      const bg = [px[0], px[1], px[2]];
+      let minX = full.width, minY = full.height, maxX = -1, maxY = -1;
+      for (let y = 0; y < full.height; y += 2) for (let x = 0; x < full.width; x += 2) {
+        const i = (y * full.width + x) * 4;
+        if (Math.abs(px[i] - bg[0]) + Math.abs(px[i + 1] - bg[1]) + Math.abs(px[i + 2] - bg[2]) > 30) {
+          if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+      }
+      if (maxX >= minX && maxY >= minY) {
+        // (a margin of 1.5%: just clear of the tubes)
+        const pad = Math.round(Math.max(maxX - minX, maxY - minY) * 0.015);
+        const x0 = Math.max(0, minX - pad), y0 = Math.max(0, minY - pad);
+        crop = { x: x0, y: y0, w: Math.min(full.width, maxX + pad + 2) - x0, h: Math.min(full.height, maxY + pad + 2) - y0 };
+      }
+    } catch (e) { /* the whole frame */ }
+    const scale = Math.min(1, (opts.maxWidth || 900) / crop.w);
+    const out = document.createElement("canvas");
+    out.width = Math.max(1, Math.round(crop.w * scale));
+    out.height = Math.max(1, Math.round(crop.h * scale));
+    out.getContext("2d").drawImage(full, crop.x, crop.y, crop.w, crop.h, 0, 0, out.width, out.height);
+    renderer.setSize(size.x, size.y, false);
+    camera.aspect = aspect0;
+    camera.updateProjectionMatrix();
+    theta = saved.theta; phi = saved.phi; roll = saved.roll; radius = saved.radius;
+    target.copy(saved.target);
+    updateCamera();
+    renderer.render(scene, camera);
+    return out.toDataURL("image/jpeg", 0.85);
+  }
+  // A second view of a load test -- the cage kept for comparison -- in its
+  // own canvas (container), seen through the main view's camera: it turns,
+  // zooms and animates with the main model. spec null: gone.
+  let compare = null; // { container, renderer, scene, camera, group, update }
+  function showCompare(container, spec) {
+    onReady(() => {
+      if (compare && (!spec || compare.container !== container)) {
+        if (compare.group) { compare.scene.remove(compare.group); disposeGroup(compare.group); }
+        compare.renderer.dispose();
+        if (compare.renderer.domElement.parentNode) compare.renderer.domElement.parentNode.removeChild(compare.renderer.domElement);
+        compare = null;
+      }
+      if (!spec || !container) return;
+      if (!compare) {
+        const sc = new THREE.Scene();
+        sc.background = scene.background.clone();
+        sc.add(new THREE.AmbientLight(0xffffff, 0.95));
+        const dl = new THREE.DirectionalLight(0xffffff, 0.5);
+        dl.position.set(1, 1, 1);
+        sc.add(dl);
+        const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+        container.appendChild(r.domElement);
+        if (attachOrbit) attachOrbit(r.domElement, { camera: () => { syncCompareCamera(r.domElement.clientWidth || 1, r.domElement.clientHeight || 1); return compare.camera; }, at: (rc) => (compare && compare.pick ? compare.pick(rc) : null) });
+        compare = { container, renderer: r, scene: sc, camera: new THREE.PerspectiveCamera(45, 1, 0.1, 100000), group: null, update: null, w: 0, h: 0 };
+      }
+      if (compare.group) { compare.scene.remove(compare.group); disposeGroup(compare.group); }
+      const built = buildStress(spec);
+      compare.group = built.group;
+      compare.update = built.update;
+      compare.pick = built.pick;
+      compare.scene.add(compare.group);
+    });
+  }
+  // The kept cage's view through the main view's camera (w x h: its size).
+  function syncCompareCamera(w, h) {
+    compare.camera.position.copy(camera.position);
+    compare.camera.quaternion.copy(camera.quaternion);
+    compare.camera.up.copy(camera.up);
+    compare.camera.fov = camera.fov;
+    // The full view's lower part (see renderCompare's cut).
+    const cut = compare.cut || 0, full = cut ? h + cut : h;
+    compare.camera.aspect = w / full;
+    if (cut) compare.camera.setViewOffset(w, full, 0, cut, w, h);
+    else compare.camera.clearViewOffset();
+    compare.camera.updateProjectionMatrix();
+    compare.camera.updateMatrixWorld();
+  }
+  function renderCompare(now) {
+    if (!compare) return;
+    // (The main view's proportions: through the same camera, the kept cage
+    // then shows at the same size -- a shorter view would show it smaller.)
+    // Its text sits above it, not over it as on the main view: the top of
+    // the view the main view's badges and text cover is cut off (cut, its
+    // share of the full view's fullH), so the cage starts as close below.
+    const mw = renderer.domElement.clientWidth, mh = renderer.domElement.clientHeight;
+    if (mw && mh) {
+      const cw = compare.container.clientWidth;
+      const want = Math.round(Math.max(200, Math.min(900, (cw * mh) / mw)));
+      const badges = renderer.domElement.parentElement && renderer.domElement.parentElement.querySelector(".cage-viewer-badges");
+      const covered = badges ? badges.getBoundingClientRect().bottom - renderer.domElement.getBoundingClientRect().top : 0;
+      compare.fullH = want;
+      compare.cut = Math.round(Math.max(0, Math.min(mh / 3, covered)) * (want / mh));
+      const shown = want - compare.cut;
+      if (Math.abs(compare.container.clientHeight - shown) > 2) compare.container.style.height = shown + "px";
+    }
+    const w = compare.container.clientWidth, h = compare.container.clientHeight;
+    if (!w || !h) return;
+    if (w !== compare.w || h !== compare.h) { compare.renderer.setSize(w, h); compare.w = w; compare.h = h; }
+    syncCompareCamera(w, h);
+    if (compare.update) compare.update(now);
+    compare.renderer.render(compare.scene, compare.camera);
+  }
+  window.CageView = { getAngle, setGussets, setHoles, setVisible, resize, init, applyState, refreshHover, setMeshTransforms, resetView, setOrbit, onReady, onPartClick, onPartDoubleClick, onPartHover, setDriverMirrored, getMeshAxisBounds, getAllFiles, setGaps, focusShots, setDoorBends, setMainHoopLean, setBackstayAngle, setFrontRollbarAngle, setJunctionOffsets, getModeledBackstayAngle, setBackground, resetBackground, snapshot, viewImage, viewCanvas, compareCanvas, printParts, stressGeometry, showStress, showCompare, stressControl, stressSnapshot };
 
   function boot() {
     const container = document.getElementById("cageViewerContainer");

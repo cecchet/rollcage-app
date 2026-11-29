@@ -30,6 +30,8 @@
     swUrl: "sw.js",
     apiUrl: "api/analyze-cage", // the AI photo analysis endpoint (api/analyze-cage.js)
     tourSeenKey: "rollcage-app-tour-seen",
+    // The last "What's new" popup seen, remembered per browser (WHATS_NEW).
+    whatsNewKey: "rollcage-app-whats-new-seen",
     pdfTitle: "Rollcage Assessment Report",
     // Start with the editor (the 3D model and the checklist) hidden, and
     // the library closed: an app built on this one (the logbook app's
@@ -42,6 +44,10 @@
     // its own gives its address; null keeps the rollcage manual, which an app
     // with logbook features doesn't show.
     manualUrl: null,
+    // The load test simulations (the last part): null = in review, shown only
+    // in a browser given the review link (?beta=part9 -- see LOAD_TEST_BETA);
+    // true = for everyone; false = never.
+    loadTestPart: null,
   }, window.APP_CONFIG || {});
   const NOUN = CFG.noun;
   const NOUN_CAP = NOUN.charAt(0).toUpperCase() + NOUN.slice(1);
@@ -443,6 +449,8 @@
   // Some rule names/descriptions follow the current answers (see
   // rules-data.js's useAnswers).
   if (window.RULES_DATA && window.RULES_DATA.useAnswers) window.RULES_DATA.useAnswers(getAnswer);
+  // ...and the class picked (CTTC: roll cage A or B).
+  if (window.RULES_DATA && window.RULES_DATA.useVehicle) window.RULES_DATA.useVehicle(() => state.vehicle);
 
   function setAnswer(id, patch) {
     // 253-9's W (front lateral to main rollbar), entered with the bend
@@ -645,6 +653,7 @@
     ara: { label: "ARA rules and bulletins (Rally Technical Rules)", url: "https://www.americanrallyassociation.org/rulesandbulletins" },
     cars: { label: "CARS 2026 Rule Book (Technical Rules, Section 12)", url: "https://carsrally.ca/wp-content/uploads/2015/09/CARS-2026-02-En-Rule-Book.pdf" },
     ffsa: { label: "FFSA sporting regulations (Article 253)", url: "https://www.ffsa.org/reglements/sportif" },
+    sccnh: { label: "2027 Climb to the Clouds Competition Classes & Safety Rules, Annex A: Roll cages", url: null },
     omae: { label: "OMAE Technical regulations of safety systems (J 253) 2026", url: "https://www.omae-epa.gr/images/documents/2026/" + encodeURIComponent("ΤΚ Ασφάλειας (J 253) 2026") + ".pdf" },
   };
   function rulebookLink(org) {
@@ -939,6 +948,8 @@
   // A tubing card's size table: its edition's (FIA 1990-1993: the smaller
   // size throughout) or its own.
   function tubingRequirements(sub) {
+    // A size table of the body's own by the car's weight (CTTC).
+    if (sub.requirementsFor) return sub.requirementsFor(getAnswer);
     const ctx = fiaRuleContext();
     return (ctx && sub.requirementsByEdition && sub.requirementsByEdition[ctx.edition]) || sub.requirements || [];
   }
@@ -2031,6 +2042,8 @@
     const choices = sidePartChoices();
     // While tagging a picture (or marking damage), the column is the
     // picture and the model only.
+    // (Part 9 with a cage kept for comparison: its view instead.)
+    if (LOAD_TEST_ON && state.activeTab === LOAD_TEST_PHASE && loadTestComparesInSide()) { holder.dataset.part = "compare"; holder.appendChild(loadTestCompareBox()); return; }
     if (!isWideLayout() || !choices.length || state.pictureSelectMode || state.damageSelectMode) return;
     const picked = choices.includes(sidePart) ? sidePart : choices[choices.length - 1];
     // The part open on the left isn't repeated here: the other one shows instead.
@@ -2628,6 +2641,7 @@
     renderBatchAnalysisDialog(holder);
     renderMediaViewer(holder);
     renderVideoFrameViewer(holder);
+    renderWhatsNew(holder);
     renderTour(holder);
   }
 
@@ -2649,12 +2663,12 @@
   const TOUR_LIBRARY_STEPS = [
     {
       target: "library-templates", fallback: "library-dialog",
-      onEnter: () => { state.libraryOpen = true; state.libraryTemplatesOnly = false; state.librarySelectedId = null; },
-      text: () => "Start here, in the " + CFG.libraryName + ": the design templates below are complete example cages -- open one to explore the tool right away. Your own saved " + NOUN + "s appear above them.",
+      onEnter: () => { state.libraryOpen = true; state.libraryTemplatesOnly = false; state.librarySelectedId = null; state.libraryTab = "design"; },
+      text: () => "Start here, in the " + CFG.libraryName + ": the design templates below are complete example cages -- open one to explore the tool right away. Your own saved " + NOUN + "s are in their own tab.",
     },
     {
       target: "library-selected", fallback: "library-dialog",
-      onEnter: () => { state.libraryOpen = true; state.libraryTemplatesOnly = false; const t = tourTemplate(); state.librarySelectedId = t ? TEMPLATE_SELECTION_PREFIX + t.templateId : null; },
+      onEnter: () => { state.libraryOpen = true; state.libraryTemplatesOnly = false; const t = tourTemplate(); state.librarySelectedId = t ? TEMPLATE_SELECTION_PREFIX + t.templateId : null; if (t) state.libraryTab = t.group || "design"; },
       text: "Select a card to see what you can do with it: start from a template, or load, export or delete one of your saved " + NOUN + "s.",
     },
     {
@@ -3072,6 +3086,40 @@
     input.select();
   }
 
+  // "What's new": shown once to someone coming back after an update (a
+  // first visit gets the app tour instead, and this is marked seen then).
+  // A new id shows it again; its text says what changed.
+  const WHATS_NEW = { id: "2026-11-load-test-simulations" };
+  function closeWhatsNew() { state.whatsNewOpen = false; render(); }
+  function renderWhatsNew(holder) {
+    if (!state.whatsNewOpen || state.tour) return;
+    const tryBtn = el("button", { class: "btn small", onclick: () => {
+      state.whatsNewOpen = false; state.libraryOpen = false; state.activeTab = LOAD_TEST_PHASE; render(); window.scrollTo(0, 0);
+    } }, ["Try it in " + partName(LOAD_TEST_PHASE)]);
+    const manual = document.getElementById("userManualLink");
+    const manualUrl = manual && manual.getAttribute("href");
+    const dialog = el("div", { class: "load-dialog confirm-dialog whats-new-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "whatsNewTitle" }, [
+      el("div", { class: "whats-new-tag" }, ["What's new"]),
+      el("h2", { id: "whatsNewTitle" }, ["Load test simulations"]),
+      el("p", {}, ["The new " + partName(LOAD_TEST_PHASE) + " pushes on your cage as the 3D model draws it, like the FIA's load tests, and shows how far it gives way, where it bends and whether it breaks."]),
+      el("ul", { class: "whats-new-list" }, [
+        el("li", {}, [el("strong", {}, ["Run 1 simulation"]), ": pick where to push (main hoop, front hoop, A-pillar, side impact, feet), the force or push to failure, and replay it step by step."]),
+        el("li", {}, [el("strong", {}, ["Compare two cages"]), ": keep the current cage, change it or pick one from the library, and see both under the same load, with a summary of why they differ."]),
+        el("li", {}, [el("strong", {}, ["Run all simulations"]), ": every test at once, pass or fail, and a ", el("strong", {}, ["test report (PDF)"]), " (also in the library: Simulation test PDF report)."]),
+      ]),
+      el("p", { class: "whats-new-note" }, ["Also new: the SCCNH Climb to the Clouds rules in " + partName(LOGBOOK_PHASE) + ", and their cages in the library."]),
+      el("div", { class: "toolbar confirm-dialog-actions" }, [
+        tryBtn,
+        manualUrl ? el("a", { class: "btn small secondary", href: manualUrl + "#part-9-load-test-simulations", target: "_blank", rel: "noopener" }, ["Read about it"]) : null,
+        el("button", { class: "btn small secondary", onclick: closeWhatsNew }, ["Close"]),
+      ]),
+    ]);
+    const overlay = el("div", { class: "modal-overlay" }, [dialog]);
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) closeWhatsNew(); });
+    holder.appendChild(overlay);
+    tryBtn.focus();
+  }
+
   function renderUnsavedDialog(holder) {
     if (!pendingUnsavedProceed) return;
     const saveBtn = el("button", { class: "btn small", onclick: () => resolveUnsavedDialog("save") }, ["Save"]);
@@ -3267,10 +3315,25 @@
     ]);
   }
 
+  // The library's tabs: their full names, or the short ones (.compact) when
+  // the full ones would wrap onto a second line.
+  function fitLibraryTabs() {
+    const bar = document.querySelector(".library-tabs");
+    if (!bar) return;
+    bar.classList.remove("compact");
+    const tabs = [...bar.children];
+    if (tabs.some((t) => t.offsetTop !== tabs[0].offsetTop)) bar.classList.add("compact");
+  }
+  window.addEventListener("resize", () => fitLibraryTabs());
   const FIA_TUTORIAL_VIDEO = "i2VvQxYf9qM";
   function renderLibrary(holder) {
     if (!state.libraryOpen) return;
-    const close = () => { state.libraryOpen = false; state.libraryNotice = null; libraryCurrentShot = null; render(); };
+    const close = () => { state.libraryOpen = false; state.libraryNotice = null; state.libraryPick = null; libraryCurrentShot = null; render(); };
+    // state.libraryPick (fn): the library as a picker -- each card offers
+    // "Compare with this cage", which calls fn("saved:<id>" or
+    // "template:<id>") (the load test's comparison).
+    const pick = state.libraryPick;
+    const pickAction = (value) => [el("button", { class: "btn small", onclick: () => { state.libraryOpen = false; state.libraryPick = null; libraryCurrentShot = null; pick(value); } }, ["Compare with this cage"])];
     const importInput = el("input", {
       type: "file",
       accept: "application/json",
@@ -3334,6 +3397,7 @@
     const list = el("div", { class: "load-dialog-list" });
     if (!sessions.length) list.appendChild(el("div", { class: "ai-status" }, [allSessions.length ? "No saved " + NOUN + " matches." : "No saved " + NOUN + "s yet."]));
     sessions.forEach((s) => {
+      if (pick && s.sessionId === state.sessionId) return; // (not the open one: that's the one compared)
       const thumbId = sessionThumbId(s.sessionId);
       loadPictureImage(thumbId);
       const thumb = (pictureImageCache[thumbId] || {}).photo;
@@ -3353,11 +3417,11 @@
         score: libraryScoreFor("saved:" + s.sessionId + ":" + s.updatedAt, s),
         name: (s.vehicle.name || "Unnamed vehicle") + (isOpen ? " (open)" : ""),
         date: "Saved " + new Date(s.updatedAt).toLocaleString() + (s.vehicle.server ? " · online " + s.vehicle.server.digitalNumber : ""),
-        actions: [
+        actions: pick ? pickAction("saved:" + s.sessionId) : [
           el("button", { class: "btn small", onclick: openSelected(() => loadSession(s.sessionId)) }, ["Load"]),
-          el("button", { class: "btn small secondary", disabled: state.pdfReportStatus === "generating", onclick: () => pdfReportForSaved(s.sessionId) }, [state.pdfReportStatus === "generating" ? "Generating…" : "PDF report"]),
+          el("button", { class: "btn small secondary", disabled: state.pdfReportStatus === "generating", onclick: () => pdfReportForSaved(s.sessionId) }, [state.pdfReportStatus === "generating" ? "Generating…" : CFG.logbook ? "PDF report" : "Rollcage PDF report"]),
           el("button", { class: "btn small secondary", onclick: () => exportSavedSessionToFile(s.sessionId) }, ["Export to file"]),
-          el("button", { class: "btn small secondary", title: "Download it as a 3D-printable model (.3mf, for Bambu Studio, PrusaSlicer, OrcaSlicer...)", onclick: () => openPrintDialog(s) }, ["3D print"]),
+          el("button", { class: "btn small secondary", title: "Download it as a 3D-printable model (.3mf, for Bambu Studio, PrusaSlicer, OrcaSlicer...)", onclick: () => openPrintDialog(s) }, [".3mf 3D print file"]),
           el("button", { class: "btn small secondary", onclick: () => deleteSavedRollcage(s.sessionId) }, ["Delete"]),
         ],
       }));
@@ -3365,13 +3429,14 @@
 
     // Built-in design templates (templates.js) -- read-only, no photos, so
     // only a 3D snapshot (see templateThumb).
-    // They're shown in 3 sections by their `group` (see tools/build-templates.js);
+    // They're shown in 4 sections by their `group` (see tools/build-templates.js);
     // all of them start the same way.
     const templates = window.ROLLCAGE_TEMPLATES || [];
     const TEMPLATE_GROUPS = [
-      { id: "design", label: "Design templates", listId: "library-templates", cardLabel: () => "Design template" },
-      { id: "kit", label: "Rollcage kits", listId: "library-kits", cardLabel: (t) => (t.source ? "Rollcage kit from " + t.source.label : "Rollcage kit") },
-      { id: "sample", label: "Real world cage samples", listId: "library-samples", cardLabel: () => "Real world cage sample" },
+      { id: "design", label: "Designs", title: "Design templates", listId: "library-templates", cardLabel: () => "Design template" },
+      { id: "cttc", label: "CTTC", title: "Climb to the Clouds", listId: "library-cttc", cardLabel: () => "Climb to the Clouds rulebook cage" },
+      { id: "kit", label: "Kits", title: "Rollcage kits", listId: "library-kits", cardLabel: (t) => (t.source ? "Rollcage kit from " + t.source.label : "Rollcage kit") },
+      { id: "sample", label: "Real cars", title: "Real world cage samples", listId: "library-samples", cardLabel: () => "Real world cage sample" },
     ];
     const groupLists = {};
     TEMPLATE_GROUPS.forEach((g) => { groupLists[g.id] = el("div", { class: "load-dialog-list", id: g.listId }); });
@@ -3398,8 +3463,8 @@
         name: t.vehicle.name,
         date: t.subtitle || groupOf(t).cardLabel(t),
         dateLink: t.subtitleLink,
-        actions: [
-          el("button", { class: "btn small", onclick: openSelected(() => startFromTemplate(t)) }, ["Start from template"]),
+        actions: pick ? pickAction("template:" + t.templateId) : [
+          el("button", { class: "btn small", onclick: openSelected(() => startFromTemplate(t)) }, ["Load this template"]),
           t.source ? el("a", { class: "btn small secondary", href: t.source.url, target: "_blank", rel: "noopener" }, ["View product page ↗"]) : null,
           // A walk-around video of the cage, in the app's own video viewer.
           t.video ? el("button", { class: "btn small secondary", onclick: () => { state.mediaViewer = { video: t.video.id, caption: t.video.title }; render(); } }, ["Watch video ▶"]) : null,
@@ -3407,11 +3472,12 @@
       }));
     });
     setTimeout(ensureTemplateThumbs, 0);
+    requestAnimationFrame(fitLibraryTabs);
 
-    const templatesOnly = state.libraryTemplatesOnly;
+    const templatesOnly = state.libraryTemplatesOnly && !pick;
     const dialog = el("div", { class: "load-dialog", id: "library-dialog", role: "dialog", "aria-modal": "true", "aria-label": templatesOnly ? "Cage templates" : CFG.libraryName }, [
       el("div", { class: "load-dialog-header" }, [
-        el("h2", {}, [templatesOnly ? "Cage templates" : CFG.libraryName]),
+        el("h2", {}, [pick ? "Compare with a cage" : templatesOnly ? "Cage templates" : CFG.libraryName]),
         // How roll cages are designed and built: the FIA Article 253 tutorial
         // video, played in the app's player (or on YouTube with a modified click).
         el("div", { class: "load-dialog-header-actions" }, [
@@ -3426,12 +3492,12 @@
             },
           }, [el("img", { src: "images/frog-racing-video.jpg", alt: "" })]),
           // "Back to editing" when there's a rollcage open to go back to.
-          el("button", { class: "btn small secondary", onclick: close }, [!templatesOnly && editingSomething() ? "Back to editing" : "Close"]),
+          el("button", { class: "btn small secondary", onclick: close }, [pick ? "Cancel" : !templatesOnly && editingSomething() ? "Back to editing" : "Close"]),
         ]),
       ]),
-      el("div", { class: "element-desc" }, [templatesOnly ? "Pick a cage to start the new " + NOUN + " from: a copy of it opens, ready to fill in." : "Saved in this browser only."]),
+      el("div", { class: "element-desc" }, [pick ? "Pick a saved " + NOUN + " or a template: the same load test runs on it, drawn below this one's." : templatesOnly ? "Pick a cage to start the new " + NOUN + " from: a copy of it opens, ready to fill in." : "Saved in this browser only."]),
       state.libraryNotice ? el("div", { class: "library-notice" }, [state.libraryNotice]) : null,
-      templatesOnly ? null : el("div", { class: "toolbar", id: "library-top-actions" }, [
+      templatesOnly || pick ? null : el("div", { class: "toolbar", id: "library-top-actions" }, [
         el("button", { class: "btn small secondary", onclick: () => confirmDiscardIfDirty(() => { state.libraryOpen = false; startNew(); }) }, ["Start a new " + NOUN]),
         el("button", { class: "btn small secondary", onclick: () => importInput.click() }, [CFG.logbook ? "Import a logbook or rollcage from file" : "Import a " + NOUN + " from file"]),
         importInput,
@@ -3442,15 +3508,29 @@
       // or started (a blank new one on a first visit isn't).
       // Each section has its own color (see .library-section-*) so they're
       // easy to tell apart.
-      templatesOnly ? null : editingSomething()
+      templatesOnly || pick ? null : editingSomething()
         ? el("div", { class: "library-section library-section-current" }, [el("h3", { class: "library-section-heading" }, ["Currently editing"]), renderLibraryCurrent()])
         : el("div", { class: "element-desc" }, ["Select a saved " + NOUN + " or template below to see what you can do with it."]),
-      templatesOnly ? null : el("div", { class: "library-section library-section-saved" }, [
-        el("h3", { class: "library-section-heading" }, ["Saved " + NOUN + "s" + (words.length ? " (" + sessions.length + " of " + allSessions.length + ")" : "")]),
-        searchBox, list,
-      ]),
-      ...TEMPLATE_GROUPS.filter((g) => templates.some((t) => groupOf(t) === g)).map((g) =>
-        el("div", { class: "library-section library-section-templates library-section-" + g.id }, [el("h3", { class: "library-section-heading" }, [g.label]), groupLists[g.id]])),
+      // The saved ones and the templates: one tab each (saved, design
+      // templates, Climb to the Clouds, kits, real world samples) -- short
+      // names only when the full ones don't fit on one line (fitLibraryTabs;
+      // the full one as tooltip then) -- so each is a click away rather
+      // than a long scroll. Opens on the saved ones when there are any.
+      (() => {
+        const tabs = (templatesOnly ? [] : [{ id: "saved", label: "Saved", title: "Saved " + NOUN + "s", count: words.length ? sessions.length + " of " + allSessions.length : String(allSessions.length) }])
+          .concat(TEMPLATE_GROUPS.filter((g) => templates.some((t) => groupOf(t) === g)).map((g) => ({ id: g.id, label: g.label, title: g.title || g.label, count: String(templates.filter((t) => groupOf(t) === g).length) })));
+        if (!tabs.length) return null;
+        // (Nothing saved yet: the design templates -- a new user starts there.)
+        const active = tabs.find((g) => g.id === state.libraryTab) || (!templatesOnly && allSessions.length ? tabs[0] : tabs.find((g) => g.id === "design") || tabs.find((g) => g.id !== "saved") || tabs[0]);
+        return el("div", { class: "library-section " + (active.id === "saved" ? "library-section-saved" : "library-section-templates library-section-" + active.id) }, [
+          el("div", { class: "library-tabs", role: "tablist", "aria-label": CFG.libraryName }, tabs.map((g) =>
+            el("button", {
+              class: "library-tab library-tab-" + g.id + (g === active ? " active" : ""), role: "tab", "aria-selected": g === active ? "true" : "false", title: g.title,
+              onclick: () => { state.libraryTab = g.id; render(); },
+            }, [el("span", { class: "library-tab-long" }, [g.title]), el("span", { class: "library-tab-short" }, [g.label]), el("span", { class: "library-tab-count" }, [g.count])]))),
+          ...(active.id === "saved" ? [searchBox, list] : [groupLists[active.id]]),
+        ]);
+      })(),
     ]);
     const overlay = el("div", { class: "modal-overlay" }, [dialog]);
     overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
@@ -3491,6 +3571,9 @@
     if (!libraryCurrentShot && window.CageView && window.CageView.snapshot) {
       setTimeout(() => {
         if (!state.libraryOpen || libraryCurrentShot) return;
+        // (Opened from Part 9: the cage itself, not its load test -- which
+        // comes back when the library closes.)
+        if (loadTestShown) { window.CageView.showStress(null); loadTestShown = false; applyCageModel(); }
         libraryCurrentShot = window.CageView.snapshot(360) || null;
         if (libraryCurrentShot) render();
       }, 0);
@@ -3516,16 +3599,27 @@
         el("div", { class: "load-dialog-name" }, [state.vehicle.name || "Unnamed " + NOUN]),
         el("div", { class: "load-dialog-date" + (state.dirty ? " library-current-unsaved" : "") }, [status]),
       ]),
+      // In 3 columns -- editing, the reports and print file, export and
+      // reviews -- stacking on a narrow screen.
       el("div", { class: "library-current-actions" }, [
-        el("button", { class: "btn small", onclick: () => { state.libraryOpen = false; state.libraryNotice = null; libraryCurrentShot = null; render(); } }, ["Back to editing"]),
-        el("button", { class: "btn small" + (state.dirty ? "" : " secondary"), onclick: saveWithFlash }, [state.justSaved ? "Saved ✓" : "Save"]),
-        el("button", { class: "btn small secondary", title: "Save as a new " + NOUN + ", leaving the original as it was last saved", onclick: startSaveAs }, ["Save as…"]),
-        el("button", { class: "btn small secondary", disabled: state.pdfReportStatus === "generating" || !state.pathId, onclick: generatePdfReport },
-          [state.pdfReportStatus === "generating" ? "Generating report…" : "PDF report"]),
-        el("button", { class: "btn small secondary", title: "Includes any unsaved changes", onclick: exportCurrentSessionToFile }, ["Export to file"]),
-        el("button", { class: "btn small secondary", title: "Download it as a 3D-printable model (.3mf, for Bambu Studio, PrusaSlicer, OrcaSlicer...) -- with any unsaved changes",
-          onclick: () => openPrintDialog({ vehicle: state.vehicle, pathId: state.pathId, answers: state.answers }, true) }, ["3D print"]),
-        ...libraryExtraButtonEls(),
+        el("div", { class: "library-actions-col" }, [
+          el("button", { class: "btn small", onclick: () => { state.libraryOpen = false; state.libraryNotice = null; libraryCurrentShot = null; render(); } }, ["Back to editing"]),
+          el("button", { class: "btn small" + (state.dirty ? "" : " secondary"), onclick: saveWithFlash }, [state.justSaved ? "Saved ✓" : "Save"]),
+          el("button", { class: "btn small secondary", title: "Save as a new " + NOUN + ", leaving the original as it was last saved", onclick: startSaveAs }, ["Save as…"]),
+        ]),
+        el("div", { class: "library-actions-col" }, [
+          el("button", { class: "btn small secondary", disabled: state.pdfReportStatus === "generating" || !state.pathId, onclick: generatePdfReport },
+            [state.pdfReportStatus === "generating" ? "Generating report…" : CFG.logbook ? "PDF report" : "Rollcage PDF report"]),
+          LOAD_TEST_ON ? el("button", { class: "btn small secondary", disabled: loadTestReporting || !state.pathId,
+            title: "Run every load test simulation at its reference load on this " + NOUN + " (" + partName(LOAD_TEST_PHASE) + ") and download the results as a PDF",
+            onclick: startLoadTestReportFromLibrary }, [loadTestReporting ? "Generating report…" : "Simulation test PDF report"]) : null,
+          el("button", { class: "btn small secondary", title: "Download it as a 3D-printable model (.3mf, for Bambu Studio, PrusaSlicer, OrcaSlicer...) -- with any unsaved changes",
+            onclick: () => openPrintDialog({ vehicle: state.vehicle, pathId: state.pathId, answers: state.answers }, true) }, [".3mf 3D print file"]),
+        ]),
+        el("div", { class: "library-actions-col" }, [
+          el("button", { class: "btn small secondary", title: "Includes any unsaved changes", onclick: exportCurrentSessionToFile }, ["Export to file"]),
+          ...libraryExtraButtonEls(),
+        ]),
       ]),
     ]);
   }
@@ -4018,16 +4112,21 @@
         ? el("div", { class: "field-hint field-hint-warn" }, ["No ", yearLink, " yet: checked as a recent car. Older cars get relaxations (253-8 door bars, no roof or windscreen pillar bars, a single diagonal...)."])
         : el("div", { class: "field-hint" }, ["Checked for a car homologated in " + ctx.carYear + " (", yearLink, ")."]));
     }
+    // The class picker: a PassTech body's classes with rules of their own
+    // ("Any other class" for the rest), or a full checklist body's classes
+    // (CTTC: which roll cage the class uses -- its first one by default).
     const pt = RULES[state.vehicle.org] && RULES[state.vehicle.org].passTech;
-    if (pt && pt.classes.length) {
+    const ownClasses = orgRules && !pt && orgRules.classes;
+    if ((pt && pt.classes.length) || (ownClasses && ownClasses.length)) {
       const classSelect = el("select", { onchange: (e) => { state.vehicle.orgClass = e.target.value; markDirty(); render(); } });
-      classSelect.appendChild(el("option", { value: "" }, ["Any other class"]));
-      pt.classes.forEach((c) => {
+      if (pt) classSelect.appendChild(el("option", { value: "" }, ["Any other class"]));
+      const current = pt ? state.vehicle.orgClass : (ownClasses.some((c) => c.id === state.vehicle.orgClass) ? state.vehicle.orgClass : ownClasses[0].id);
+      (pt ? pt.classes : ownClasses).forEach((c) => {
         const o = el("option", { value: c.id }, [c.label]);
-        if (state.vehicle.orgClass === c.id) o.selected = true;
+        if (current === c.id) o.selected = true;
         classSelect.appendChild(o);
       });
-      children.push(el("div", { class: "field" }, [el("label", {}, ["Class"]), classSelect]));
+      children.push(el("div", { class: "field" }, [el("label", {}, [ownClasses ? "Class (roll cage)" : "Class"]), classSelect]));
     }
     // The rulebook checked against, one click away, right under the body (and class) choices:
     // for FIA 253 the edition in use, for a PassTech body its rule's own citation.
@@ -4728,6 +4827,22 @@
   const PICTURES_PHASE = CFG.logbook ? LOGBOOK_PHASE : VEHICLE_PHASE;
   // The logbook app's last part: its log (events, repairs, cage updates).
   const LOG_PHASE = 9;
+  // The rollcage app's last part: load tests on the cage as drawn (stress.js).
+  const LOAD_TEST_PHASE = 10;
+  // In review (CFG.loadTestPart null): on in a browser opened once with the
+  // review link, ?beta=part9 (remembered there; ?beta=off forgets it).
+  const LOAD_TEST_BETA_KEY = "rollcage-app-beta-part9";
+  const LOAD_TEST_BETA = (() => {
+    const q = new URLSearchParams(location.search).get("beta");
+    try {
+      if (q === "part9") localStorage.setItem(LOAD_TEST_BETA_KEY, "1");
+      else if (q === "off") localStorage.removeItem(LOAD_TEST_BETA_KEY);
+      return localStorage.getItem(LOAD_TEST_BETA_KEY) === "1";
+    } catch (e) { return q === "part9"; } // (storage blocked: the link itself)
+  })();
+  const LOAD_TEST_ON = !CFG.logbook && CFG.loadTestPart !== false && (CFG.loadTestPart === true || LOAD_TEST_BETA);
+  // (Shown only to reviewers so far: a note asking for their comments.)
+  const LOAD_TEST_IN_REVIEW = LOAD_TEST_ON && CFG.loadTestPart !== true;
   const PHASE_TITLES = {
     [VEHICLE_PHASE]: "Vehicle & pictures",
     1: "Rollcage design (bars & gussets)",
@@ -4738,13 +4853,14 @@
     [LOGBOOK_PHASE]: CFG.logbook ? "Logbook information and Pictures" : "Sanctioning body compliance",
     [SAFETY_PHASE]: "Frog Safety score",
     [LOG_PHASE]: "Log: events, repairs and updates",
+    [LOAD_TEST_PHASE]: "Load test simulations",
   };
   // Display order (and so each part's number): the rollcage app opens on
   // the vehicle and its pictures, the logbook app on its Logbook
   // information (which holds the vehicle), ahead of the cage's own parts.
   const PHASE_ORDER = (CFG.logbook
     ? [LOGBOOK_PHASE, 1, 2, INSTALLATION_PHASE, WELDS_PHASE, SEATS_PHASE, LOG_PHASE]
-    : [VEHICLE_PHASE, 1, 2, INSTALLATION_PHASE, WELDS_PHASE, SEATS_PHASE, LOGBOOK_PHASE]).concat(CFG.safetyScorePart ? [SAFETY_PHASE] : []);
+    : [VEHICLE_PHASE, 1, 2, INSTALLATION_PHASE, WELDS_PHASE, SEATS_PHASE, LOGBOOK_PHASE]).concat(CFG.safetyScorePart ? [SAFETY_PHASE] : [], LOAD_TEST_ON ? [LOAD_TEST_PHASE] : []);
   function partName(phase) { return "Part " + (PHASE_ORDER.indexOf(phase) + 1); }
   const PHASE_LABELS = {};
   PHASE_ORDER.forEach((p) => { PHASE_LABELS[p] = partName(p) + " — " + PHASE_TITLES[p]; });
@@ -6508,6 +6624,7 @@
     if (CFG.logbook && logShown()) usedPhases.push(LOG_PHASE);
     if (!CFG.logbook) usedPhases.push(VEHICLE_PHASE);
     if (CFG.safetyScorePart) usedPhases.push(SAFETY_PHASE);
+    if (LOAD_TEST_ON) usedPhases.push(LOAD_TEST_PHASE);
     return { phases, usedPhases: PHASE_ORDER.filter((p) => usedPhases.includes(p)) };
   }
   // Safety score / Vehicle description always trail the checklist -- Logbook
@@ -7305,6 +7422,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   const TUBE_MATERIALS = [
     ["cds_dom", "DOM"],
     ["cds", "Cold drawn seamless (CDS)"],
+    ["erw", "Electric resistance welded (ERW)"],
     ["docol_r8", "Docol R8"],
     ["t45", "T45"],
     ["chromoly_4130", "4130 chromoly"],
@@ -7677,14 +7795,16 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // actually built for -- there's no explicit discipline field in this
   // app, so per the user's own framing, solo (no codriver) stands in for
   // road racing/hillclimb, and driver+codriver stands in for rally.
-  function doorBarSafetyTier(v, getAnswer) {
+  // (253-8 with a sill bar: 2 bars, like 253-11 -- side: its answer's sill bar.)
+  const door8WithSill = (v, getAnswer, side) => v === "253-8" && !!side && (getAnswer("door_bars_" + side).extra || {}).sill_bar === "yes";
+  function doorBarSafetyTier(v, getAnswer, side) {
     if (v === "253-9-intersection-1" || v === "253-9-intersection-2" || isDoor9Bent(v)) return "green";
     if (v === "nascar") {
       // NASCAR-style door bars are the right call for road racing, but not
       // really the rally choice -- same tier as 253-10/253-11 there.
       return getAnswer("vehicle_codriver").value === "yes" ? "orange" : "green";
     }
-    if (v === "253-10" || v === "253-11") return "orange";
+    if (v === "253-10" || v === "253-11" || door8WithSill(v, getAnswer, side)) return "orange";
     if (v === "253-8" || v === "single-bar" || v === "none") return "red";
     return null;
   }
@@ -7763,8 +7883,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       if (singleRoofCornerUnsupported(v, getAnswer)) return "unsupported roof bar corner";
       return null;
     },
-    door_bars_left: (v) => (UNSAFE_DOOR_BARS.has(v) ? "unsafe door bar configuration" : null),
-    door_bars_right: (v) => (UNSAFE_DOOR_BARS.has(v) ? "unsafe door bar configuration" : null),
+    door_bars_left: (v, getAnswer) => (UNSAFE_DOOR_BARS.has(v) && !door8WithSill(v, getAnswer, "left") ? "unsafe door bar configuration" : null),
+    door_bars_right: (v, getAnswer) => (UNSAFE_DOOR_BARS.has(v) && !door8WithSill(v, getAnswer, "right") ? "unsafe door bar configuration" : null),
   };
   const SAFETY_TIER_RULES = {
     main_rollbar_present: (v) => (v === "yes" ? "green" : v === "no" ? "red" : null),
@@ -7800,8 +7920,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       if (v === "253-22" && getAnswer("roof_bars").value === "253-13") return "red";
       return { "253-21-1": "green", "253-21-2": "green", "253-22": "green", "none": "red" }[v] || null;
     },
-    door_bars_left: doorBarSafetyTier,
-    door_bars_right: doorBarSafetyTier,
+    door_bars_left: (v, getAnswer) => doorBarSafetyTier(v, getAnswer, "left"),
+    door_bars_right: (v, getAnswer) => doorBarSafetyTier(v, getAnswer, "right"),
     harness_bar_present: optionalBarSafetyTier,
     rear_lateral_reinforcement_present: optionalBarSafetyTier,
     rear_transversal_present: optionalBarSafetyTier,
@@ -7865,7 +7985,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // No body: FIA's own table, which also lists its metric sizes (38mm is
     // 1.496", just under the 1.5" the generic checklist lists).
     const own = state.vehicle.org === "none" ? fiaElm : elm;
-    const req = sized(own.requirements) || sized(fiaElm.requirements)
+    const req = sized(own.requirementsFor ? tubingRequirements(own) : own.requirements) || sized(fiaElm.requirements)
       || (fiaElm.requirements || []).find((r) => r.material === "cds" && r.combos);
     return { combos: req ? req.combos : [], judged: true };
   }
@@ -11482,6 +11602,1300 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (el3) el3.innerHTML = "";
     syncViewerToggles();
   }
+  // ---- Load tests (stress.js): Part 9 ----
+  // Loads pushed on the cage as the 3D model draws it -- the FIA's
+  // homologation static load tests, the same tests elsewhere on the cage, a
+  // side impact on the door bars and impacts on each foot. While this part
+  // is open, the model shows the cage deflected (at true scale), its tubes
+  // colored by stress; the part has the numbers. state.loadTest: { group
+  // ("main" | "front" | "side_impact" | "foot"), load ("vertical" | "corner"
+  // | "side"), side, foot, from, weightKg (typed here, else the vehicle
+  // weight's), scale, animate, kept: { key, deflection, maxUtil } }.
+  // FIA's minimum sizes, for a tube whose size isn't entered yet (Part 2).
+  const LOAD_TEST_DEFAULT_SIZE = { primary: { D: 45, t: 2.5 }, secondary: { D: 38, t: 2.5 } };
+  const LOAD_TEST_MAIN_STRUCTURE = /^(Main rollbar|Front (left|right) lateral|(Left|Right) backstay|Transverse member)/;
+  const LOAD_TEST_FILES = {
+    mainHoop: (file) => /^Main rollbar/.test(file),
+    frontHoop: (file) => /^Front (left|right) lateral/.test(file),
+    doorBar: (file) => /door bar|^Nascar/i.test(file),
+    // (the dash bar, its X, or the OEM one)
+    dashBar: (file) => /dash bar|^Transverse bar/i.test(file),
+  };
+  const LOAD_TEST_FEET = [
+    ["front_left", "Front left"], ["front_right", "Front right"],
+    ["main_hoop_left", "Main hoop left"], ["main_hoop_right", "Main hoop right"],
+    ["backstay_left", "Rear left"], ["backstay_right", "Rear right"],
+  ];
+  const LOAD_TEST_SCALES = [1, 5, 10, 20, 50, 100, 200, 500];
+  let loadTestRun = null; // { key, spec, result, curves, assumed, cage: { geo, sections, pillarGusset } }
+  let loadTestShown = false;
+  let loadTestBusy = false;
+  // The cage kept for comparison: its geometry as the model drew it then
+  // (tubes, feet, gussets), its tube sizes and A-pillar gussets -- the same
+  // load is run on it, drawn in a second view (below the model on a wide
+  // screen, in this part otherwise). Not saved: it lasts the visit.
+  let loadTestKept = null; // { geo, sections, pillarGusset, labels, name, at }
+  let loadTestKeptRun = null; // { key, result, curves }
+  let loadTestCompareEl = null;
+  let loadTestSpeed = 1;
+  function loadTestState() {
+    if (!state.loadTest || !state.loadTest.group) {
+      const vw = getAnswer("vehicle_weight").value;
+      state.loadTest = { group: "main", load: "vertical", side: getAnswer("vehicle_drive_side").value === "rhd" ? "right" : "left",
+        foot: "front_left", from: "front", scale: "auto", animate: true, weightUnit: vw && vw.unit === "lb" ? "lb" : "kg" };
+    }
+    // (The main hoop's side load is under Side impact.)
+    const lt = state.loadTest;
+    if (lt.group === "main" && lt.load === "side") { lt.group = "side_impact"; lt.impact = "main"; lt.load = "vertical"; }
+    return lt;
+  }
+  // The load case for stress.js's runTest.
+  function loadTestSpec(lt) {
+    // (toFailure: pushed until it gives way, whatever the force.)
+    return Object.assign(loadTestSpecBase(lt), lt.toFailure ? { force: 1, toFailure: true } : { force: lt.forceRatio || 1 });
+  }
+  function loadTestSpecBase(lt) {
+    if (lt.group === "main" || lt.group === "front") return { kind: lt.group + "_" + lt.load, side: lt.side };
+    if (lt.group === "side_impact") {
+      if (lt.impact === "main") return { kind: "main_side", side: lt.side };
+      if (lt.impact === "dash") return { kind: "dash", side: lt.side, from: lt.dashFrom || "side" };
+      if (lt.impact === "tree") return { kind: "tree", side: lt.side };
+      return { kind: "side_impact", side: lt.side };
+    }
+    if (lt.group === "a_pillar") return { kind: "a_pillar", side: lt.side };
+    const from = /^main_hoop/.test(lt.foot) ? "side" : lt.from;
+    return { kind: "foot", foot: lt.foot, from };
+  }
+  function loadTestKey(spec) { return JSON.stringify(spec); }
+  function loadTestWeightKg() {
+    if (state.loadTest && state.loadTest.weightKg) return state.loadTest.weightKg;
+    const lbs = vehicleWeightLbs();
+    return lbs ? Math.round(lbs / 2.20462) : null;
+  }
+  // A tube's size and material: its row's primary/secondary tubing as
+  // entered in Part 3 (the bigger one for a tube split in two rows); FIA's
+  // minimums for what isn't entered yet (noted in `assumed`).
+  function loadTestSection(file, assumed) {
+    const band = tubeRowSplitBand(file);
+    const rows = band ? [band.insideRow, band.outsideRow] : [fileTubeRow(file)].filter(Boolean);
+    let specs = rows.map((row) => getAnswer("tubing_bar_classification__" + row + "__spec").value).filter((s) => s === "primary" || s === "secondary");
+    if (!specs.length) {
+      specs = [LOAD_TEST_MAIN_STRUCTURE.test(file) ? "primary" : "secondary"];
+      assumed.unclassified = true;
+    }
+    const spec = specs.includes("primary") ? "primary" : "secondary";
+    const v = getAnswer(spec + "_tubing").value || {};
+    const D = toMM(v.diameter), t = toMM(v.thickness);
+    if (D == null || t == null) assumed[spec] = true;
+    return {
+      D: D != null ? D : LOAD_TEST_DEFAULT_SIZE[spec].D,
+      t: t != null ? t : LOAD_TEST_DEFAULT_SIZE[spec].t,
+      material: v.material && window.CageStress.MATERIALS[v.material] ? v.material : "cds",
+    };
+  }
+  function loadTestBarLabel(file) {
+    const path = RULES[state.vehicle.org] && RULES[state.vehicle.org].paths[state.pathId];
+    const row = fileTubeRow(file);
+    const elm = path && path.elements.find((e) => e.id === "tubing_bar_classification");
+    const r = elm && row && resolveRows(elm).find((x) => x.id === row);
+    return r ? r.label : file.replace(/\.stl$/i, "");
+  }
+  // Each tube's name (as above), for the 3D views' tooltips -- taken with
+  // the cage's own design on, so a kept cage keeps its own names.
+  function loadTestLabels(geo) {
+    const labels = {};
+    geo.tubes.forEach((p) => {
+      const name = loadTestBarLabel(p.file);
+      // (A tube with no tubing row of its own, named by its mesh file -- a
+      // door bar half, "Door bar 253-9 ... half": its design's name. A file
+      // with a plain name, "Main rollbar", keeps it.)
+      const raw = name === p.file.replace(/\.stl$/i, "") && /\d|half/i.test(name);
+      const design = raw && designChoiceHoverLabel(p.file);
+      // (Without the hover's own hint: "(change it in its card)", "(double-click to cycle options)".)
+      labels[p.file] = design ? design.replace(/\s*\((change it|double-click)[^)]*\)\s*$/, "") : name;
+    });
+    return labels;
+  }
+  // The drawn deflection's scale: true scale -- what's shown is how far it
+  // really moves (no exaggeration), for both views.
+  function loadTestScale() { return 1; }
+  // ---- Tube colors by tubing: each material and size a color of its own ----
+  // (Not the load palette's greens to reds and purple.) The same spec, the
+  // same color in both views: assigned over both cages' specs, biggest first.
+  // The current cage's tubing first, largest first: its primary tubing
+  // green, its secondary white; then blues and greys (the kept cage's other
+  // sizes). (The load colors take over only past 40% of what a tube takes.)
+  const LOAD_TEST_TUBE_PALETTE = ["#22c55e", "#e5e7eb", "#3b82f6", "#06b6d4", "#6366f1", "#94a3b8", "#14b8a6", "#1e40af", "#a16207"];
+  // A cage's tubes grouped by material and size: [{ key, s: { D, t, material }, files }].
+  function loadTestTubeGroups(cage) {
+    const groups = new Map();
+    Object.entries((cage && cage.sections) || {}).forEach(([file, s]) => {
+      const key = s.material + "|" + s.D.toFixed(2) + "|" + s.t.toFixed(2);
+      if (!groups.has(key)) groups.set(key, { key, s, files: [] });
+      groups.get(key).files.push(file);
+    });
+    return [...groups.values()].sort((a, b) => b.s.D - a.s.D || b.s.t - a.s.t || String(a.s.material).localeCompare(String(b.s.material)));
+  }
+  function loadTestTubeColors() {
+    const all = [];
+    // (each cage's groups come largest first: the current cage's, then the kept one's others)
+    [loadTestRun && loadTestRun.cage, loadTestKept].forEach((c) => loadTestTubeGroups(c).forEach((g) => { if (!all.some((x) => x.key === g.key)) all.push(g); }));
+    return new Map(all.map((g, i) => [g.key, LOAD_TEST_TUBE_PALETTE[i % LOAD_TEST_TUBE_PALETTE.length]]));
+  }
+  // A size as 1.75" (44.5 mm) x 0.095" (2.4 mm), with its material.
+  function loadTestSpecLabel(s) {
+    const fmt = (mmv) => (mmv / 25.4).toFixed(3).replace(/0+$/, "").replace(/\.$/, "") + "\" (" + (Math.round(mmv * 10 + 1e-6) / 10) + " mm)";
+    return ((window.CageStress.MATERIALS[s.material] || {}).label || s.material) + " " + fmt(s.D) + " × " + fmt(s.t);
+  }
+  // { file: [r, g, b] } for a cage, in tubing colors (the load colors over them where loaded).
+  function loadTestFileColors(cage) {
+    if (!cage) return null;
+    const colors = loadTestTubeColors(), out = {};
+    loadTestTubeGroups(cage).forEach((g) => {
+      const hex = colors.get(g.key) || "#9ca3af";
+      const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+      g.files.forEach((f) => { out[f] = rgb; });
+    });
+    return out;
+  }
+  // A cage's gussets as the 3D view draws them (cage_view.js stressGeometry).
+  function loadTestGussetMeshes(cage) { return (cage && cage.geo && cage.geo.gussetMeshes) || []; }
+  // The legend above the load palette: each cage's tubing specs and their colors.
+  function loadTestTubingLegend() {
+    const colors = loadTestTubeColors();
+    const cages = [[loadTestCageName(), loadTestRun && loadTestRun.cage]].concat(loadTestKept ? [[loadTestKeptName(), loadTestKept]] : []);
+    return el("div", { class: "load-test-tubing" }, [
+      el("div", { class: "load-test-tubing-head" }, [
+        el("span", { class: "load-test-row-label" }, ["Tubing"]),
+        el("span", { class: "load-test-muted" }, ["Each tube in its tubing's color; where it's loaded past 40% of what it takes before bending for good, in the load colors below."]),
+      ]),
+      ...cages.filter(([, c]) => c && c.sections).map(([name, c]) => el("div", { class: "load-test-tubing-cage" }, [
+        cages.length > 1 ? el("div", { class: "load-test-tubing-name" }, [name]) : null,
+        ...loadTestTubeGroups(c).map((g) => {
+          const names = [...new Set(g.files.map((f) => (c.labels && c.labels[f]) || loadTestBarLabel(f)))].sort();
+          return el("div", { class: "load-test-tubing-item", title: names.join(", ") }, [
+            el("span", { class: "load-test-tubing-swatch", style: "background:" + (colors.get(g.key) || "#9ca3af") }),
+            el("span", {}, [loadTestSpecLabel(g.s) + " -- " + names.length + " bar" + (names.length > 1 ? "s" : "")]),
+          ]);
+        }),
+        // Its gussets, in grey on the model.
+        (() => {
+          const gs = loadTestGussetMeshes(c);
+          return el("div", { class: "load-test-tubing-item", title: gs.map((g) => g.file.replace(/\.stl$/i, "")).join(", ") }, [
+            el("span", { class: "load-test-tubing-swatch", style: "background:#6f7b8b" }),
+            el("span", {}, [gs.length ? "Gussets -- " + gs.length : "No gussets"]),
+          ]);
+        })(),
+      ])),
+    ]);
+  }
+  // Both views drawn (again) with this factor (the slider while it moves).
+  function loadTestDraw(scaleSetting) {
+    const lt = state.loadTest;
+    const r = loadTestRun && loadTestRun.result;
+    const factor = loadTestScale(r && !r.error ? r : null, scaleSetting);
+    if (r && !r.error) {
+      window.CageView.showStress({ curves: loadTestRun.curves, frames: loadTestRun.curves.frames, stamp: r.stamp, fixed: r.fixed, marks: r.marks, scale: factor, limit: r.limit, fia: r.fia, fileColors: loadTestFileColors(loadTestRun.cage), gussets: loadTestGussetMeshes(loadTestRun.cage) });
+    }
+    const kr = loadTestKeptRun && loadTestKeptRun.result;
+    window.CageView.showCompare(loadTestCompareEl, loadTestKept && kr && !kr.error && loadTestCompareEl && loadTestCompareEl.isConnected
+      ? { curves: loadTestKeptRun.curves, frames: loadTestKeptRun.curves.frames, stamp: kr.stamp, fixed: kr.fixed, marks: kr.marks, scale: factor, limit: kr.limit, fia: kr.fia, fileColors: loadTestFileColors(loadTestKept), gussets: loadTestGussetMeshes(loadTestKept) } : null);
+    return factor;
+  }
+  function loadTestGeoKey(geo) {
+    let h = 0;
+    geo.tubes.forEach((p) => {
+      const a = p.positions, step = Math.max(1, Math.floor(a.length / 53));
+      h = (h * 31 + a.length) | 0;
+      for (let i = 0; i < a.length; i += step) h = (h * 31 + Math.round(a[i])) | 0;
+    });
+    return h;
+  }
+  // A load test, run in a Web Worker (stress.js again) so the page stays
+  // responsive while a cage folds -- a few seconds for a full cage. A new
+  // request while one runs replaces it (that worker is stopped); without
+  // workers, run here. Resolves to { result, curves } (curves.frames: the steps).
+  let loadTestWorker = null, loadTestJobs = 0;
+  function loadTestCompute(cage, spec, weightKg) {
+    const noCage = { result: { error: "There's no cage to test yet: pick its design in " + partName(1) + "." }, curves: [] };
+    if (!cage.geo.tubes.length) return Promise.resolve(noCage);
+    const job = { tubes: cage.geo.tubes, feet: cage.geo.feet, sections: cage.sections, spec, opts: { weightKg, pillarGusset: cage.pillarGusset, gussets: cage.geo.gussetBoxes || [] } };
+    const done = (out) => {
+      if (out.error) return { result: { error: "The load test couldn't be computed: " + out.error }, curves: [] };
+      if (out.result && out.result.error === "no cage") return noCage;
+      const curves = out.curves || [];
+      if (out.frames) curves.frames = out.frames;
+      return { result: out.result, curves };
+    };
+    if (typeof Worker === "undefined") return Promise.resolve(done(window.CageStress.compute(job)));
+    return new Promise((resolve) => {
+      if (loadTestWorker && loadTestWorker.busy) { loadTestWorker.terminate(); loadTestWorker = null; }
+      if (!loadTestWorker) {
+        const src = (document.querySelector('script[src^="stress.js"]') || {}).src || "stress.js";
+        try { loadTestWorker = new Worker(src); } catch (e) { resolve(done(window.CageStress.compute(job))); return; }
+      }
+      const w = loadTestWorker, id = ++loadTestJobs;
+      w.busy = true;
+      w.onmessage = (ev) => { if (ev.data.id !== id) return; w.busy = false; resolve(done(ev.data)); };
+      w.onerror = () => { w.busy = false; loadTestWorker = null; resolve(done(window.CageStress.compute(job))); };
+      w.postMessage(Object.assign({ id }, job));
+    });
+  }
+  let loadTestRequest = null; // (the newest request's key: an older one's result arriving late is dropped)
+  // Runs (or re-shows) the load test for the model as applyState last drew
+  // it -- and for the kept cage -- while Part 9 is open; puts the model back otherwise.
+  // On the model while Part 9 is open: its numbers on it (as the kept cage's
+  // view has), and no Ghost bars / Occupants (nothing for them to do there).
+  function syncLoadTestViewer(on, text, over) {
+    ["cageViewerGhostToggle", "cageViewerDriverToggle"].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b && on) b.style.display = "none";
+      else if (b && id === "cageViewerDriverToggle") b.style.display = "";
+      // (Ghost bars: syncPart3Controls decides, before this.)
+    });
+    // The cage's name in place of the Frog Safety score and compliance
+    // badges (style.css hides them under .load-test-on).
+    const badges = document.querySelector("#cageViewerContainer .cage-viewer-badges");
+    if (badges) badges.classList.toggle("load-test-on", !!on);
+    // (Comparing: the current cage's color on its view, as on its results.)
+    const viewer = document.getElementById("cageViewerContainer");
+    if (viewer) viewer.classList.toggle("load-test-current", !!on && !!loadTestKept);
+    let nameBadge = document.getElementById("cageViewerLoadTestName");
+    if (!nameBadge && badges && on) {
+      nameBadge = document.createElement("span");
+      nameBadge.id = "cageViewerLoadTestName";
+      nameBadge.className = "cage-viewer-safety-score cage-viewer-load-name";
+      badges.insertBefore(nameBadge, badges.firstChild);
+    }
+    if (nameBadge) {
+      nameBadge.textContent = "Current cage: " + loadTestCageName();
+      nameBadge.hidden = !on;
+    }
+    let info = document.getElementById("cageViewerLoadTestInfo");
+    if (!info) {
+      if (!badges || !on) return;
+      info = document.createElement("div");
+      info.id = "cageViewerLoadTestInfo";
+      badges.appendChild(info);
+    }
+    // (text undefined: as it was -- the buttons only)
+    if (text !== undefined) {
+      info.className = "cage-viewer-load-info" + (over ? " over" : "");
+      info.textContent = text || "";
+    }
+    info.hidden = !on || !info.textContent;
+  }
+  function syncLoadTest() {
+    // (The report drawing its own tests on the model: left alone meanwhile.)
+    if (loadTestReporting) return;
+    if (!LOAD_TEST_ON || state.activeTab !== LOAD_TEST_PHASE || !window.CageStress || !window.CageView || !window.CageView.stressGeometry) {
+      syncLoadTestViewer(false);
+      if (loadTestShown) { window.CageView.showStress(null); loadTestShown = false; }
+      if (window.CageView && window.CageView.showCompare) window.CageView.showCompare(null, null);
+      return;
+    }
+    const lt = loadTestState();
+    // (Landing on the part: its test shown at the end of the push, paused.)
+    const landing = !loadTestShown;
+    syncLoadTestViewer(true);
+    const spec = loadTestSpec(lt);
+    const weightKg = loadTestWeightKg() || 1200;
+    // (After this render's applyState: what's lit is what's tested.)
+    window.CageView.onReady(() => setTimeout(() => {
+      if (state.activeTab !== LOAD_TEST_PHASE) return;
+      const geo = window.CageView.stressGeometry();
+      if (!geo) return;
+      const assumed = {};
+      const sections = {};
+      geo.tubes.forEach((p) => { sections[p.file] = loadTestSection(p.file, assumed); });
+      const pillarGusset = { left: geo.gussets.includes("A-pillar gusset left.stl"), right: geo.gussets.includes("A-pillar gusset right.stl") };
+      const key = [loadTestKey(spec), weightKg, loadTestGeoKey(geo), JSON.stringify(sections), JSON.stringify(pillarGusset), JSON.stringify(geo.gussets)].join("|");
+      loadTestCurrentCageKey = key.split("|").slice(1).join("|");
+      const keptKey = loadTestKept ? [loadTestKey(spec), weightKg, loadTestKept.at].join("|") : null;
+      const shown = () => {
+        const r = loadTestRun.result;
+        loadTestDraw();
+        // (An error leaves the plain model: applyState again.)
+        if (r.error && loadTestShown) { window.CageView.showStress(null); applyCageModel(); }
+        loadTestShown = !r.error;
+        if (landing && window.CageView.stressControl) window.CageView.stressControl("seek", 1);
+        fillLoadTestResults();
+        // (All the simulations shown, for a cage they weren't run on -- a new
+        // one loaded, or its design changed: run again, for this one.)
+        if (lt.mode === "all" && !loadTestAllFresh() && !loadTestAllBusy && !loadTestReporting && loadTestRun && loadTestRun.cage && !r.error) {
+          loadTestAll = null;
+          setTimeout(runAllLoadTests, 0);
+        }
+      };
+      const fresh = loadTestRun && loadTestRun.key === key && (!loadTestKept || (loadTestKeptRun && loadTestKeptRun.key === keptKey));
+      if (fresh) { shown(); return; }
+      loadTestBusy = true;
+      fillLoadTestResults();
+      const request = key + "#" + keptKey;
+      if (loadTestRequest === request) return; // (already on it)
+      loadTestRequest = request;
+      (async () => {
+        if (!loadTestRun || loadTestRun.key !== key) {
+          const cage = { geo, sections, pillarGusset, labels: loadTestLabels(geo) };
+          const out = await loadTestCompute(cage, spec, weightKg);
+          if (loadTestRequest !== request) return;
+          loadTestRun = Object.assign({ key, spec: loadTestKey(spec), assumed, cage }, out);
+        }
+        if (loadTestKept && (!loadTestKeptRun || loadTestKeptRun.key !== keptKey)) {
+          const out = await loadTestCompute(loadTestKept, spec, weightKg);
+          if (loadTestRequest !== request) return;
+          loadTestKeptRun = Object.assign({ key: keptKey }, out);
+        }
+        loadTestBusy = false;
+        loadTestRequest = null;
+        if (state.activeTab === LOAD_TEST_PHASE) shown();
+      })();
+    }, 0));
+  }
+  function loadTestDescription(spec, w) {
+    const side = spec.side === "right" ? "right" : "left";
+    const foot = (LOAD_TEST_FEET.find(([id]) => id === spec.foot) || [null, ""])[1].toLowerCase();
+    const along = /^front/.test(spec.foot || "") ? "from the front" : "from the rear";
+    switch (spec.kind) {
+      case "main_vertical": return "7.5 × " + w + " daN pushed straight down on the top of the main hoop by a rigid plate as wide as the hoop: the FIA's main rollbar test.";
+      case "main_corner": return "3.5 × " + w + " daN on the main hoop's top " + side + " corner, through a 450 × 250 mm plate tilted 5° to the rear and 25° outward: the FIA's front rollbar test, on the main hoop.";
+      case "main_side": return "3.5 × " + w + " daN pushed in on the main hoop's " + side + " upright, 550 mm above its foot: the FIA's side load test (for cages built for racing without a codriver).";
+      case "front_vertical": return "7.5 × " + w + " daN pushed straight down on the top of the front hoop by a rigid plate as wide as the hoop: the FIA's main rollbar test, on the front hoop.";
+      case "front_corner": return "3.5 × " + w + " daN on the front hoop's top " + side + " corner, through a 450 × 250 mm plate tilted 5° forward and 25° outward: the FIA's front rollbar test.";
+      case "main_center": return "3.5 × " + w + " daN pushed straight down on the middle of the main hoop's top by a 250 × 250 mm plate.";
+      case "front_center": return "3.5 × " + w + " daN pushed straight down on the middle of the front hoop's top by a 250 × 250 mm plate.";
+      case "a_pillar": return "3.5 × " + w + " daN striking the middle of the " + side + " A-pillar (the front hoop's windshield lateral) from the front.";
+      case "dash": return "3.5 × " + w + " daN striking the " + side + " end of the dash bar, where it meets the front hoop's leg, " + (spec.from === "front" ? "from the front" : spec.from === "45" ? "at 45°, from the front and the side" : "from the side") + ".";
+      case "front_side": return "3.5 × " + w + " daN pushed in on the front hoop's " + side + " pillar, 550 mm above its foot: the FIA's side load test, on the front hoop.";
+      case "tree": return "3.5 × " + w + " daN pushed in on the " + side + " side by a tree: an upright bar from the sill bar up to the roof's side rail, where the door bars cross: it strikes the door bars first, then whatever it reaches further in -- the roof rail if the side gives way.";
+      case "side_impact": return "3.5 × " + w + " daN pushed in on the " + side + " door bars by a vertical bar where they cross, from the sill bar to the top door bar.";
+      case "foot": return "3.5 × " + w + " daN pushing the " + foot + " foot in " + (spec.from === "side" ? "from the side" : spec.from === "45" ? "at 45°, " + along + " and the side" : along) + ", the other feet fixed.";
+      default: return "";
+    }
+  }
+  // The kept cage's view (with its numbers and Clear): below the model on a
+  // wide screen (renderSidePart), else at the end of this part.
+  // Always there in Part 9: with no cage to compare with yet (or once
+  // cleared), the two ways to pick one.
+  function loadTestCompareBox() {
+    if (!loadTestKept) {
+      return el("div", { class: "panel load-test-compare load-test-compare-empty" }, [
+        el("div", { class: "load-test-compare-head" }, [el("strong", {}, ["Compare with another cage"])]),
+        el("p", { class: "load-test-muted" }, ["Keep the current cage, change its design in " + partName(1) + " and come back, or pick a cage from the " + CFG.libraryName.toLowerCase() + ": both are tested under the same load, side by side."]),
+        el("div", { class: "load-test-compare-actions" }, [
+          el("button", { class: "btn small secondary", title: "Keep this cage as it is now, change the design (" + partName(1) + ") and come back: both are drawn, under the same load",
+            onclick: () => {
+              if (!loadTestRun || !loadTestRun.cage) return;
+              loadTestKept = Object.assign({ name: (state.vehicle.name || "").trim(), at: Date.now() }, loadTestRun.cage);
+              loadTestKeptRun = null;
+              render();
+            } }, ["Keep the current cage for comparison"]),
+          loadTestLibraryPicker(),
+        ]),
+      ]);
+    }
+    if (!loadTestCompareEl) {
+      loadTestCompareEl = document.createElement("div");
+      loadTestCompareEl.className = "load-test-compare-view";
+    }
+    return el("div", { class: "panel load-test-compare cage-kept" }, [
+      el("div", { class: "load-test-compare-head" }, [
+        el("strong", {}, ["Comparing with"]),
+        el("span", { class: "load-test-muted" }, [(loadTestKept.name ? loadTestKept.name + ", " : "") + "kept " + new Date(loadTestKept.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })]),
+        el("button", { class: "btn small secondary", onclick: () => { loadTestKept = null; loadTestKeptRun = null; render(); } }, ["Clear"]),
+      ]),
+      el("div", { id: "loadTestKeptInfo", class: "load-test-kept-info" }),
+      loadTestCompareEl,
+      el("p", { class: "load-test-muted" }, ["Same load, same deflection factor; it turns with the model above."]),
+    ]);
+  }
+  // Pushed to failure: the most it held, against the test's own force; and
+  // whether it was still holding more when the push stopped at 200 mm.
+  function loadTestTimesTest(r) {
+    const x = r.peak / (r.force || 1);
+    return (x >= 1.995 ? x.toFixed(1) + " times" : Math.round(x * 100) + "% of") + " the " + (r.fia ? "FIA test force" : "reference load") + ", " + loadTestDaN(r.force);
+  }
+  function loadTestHeldToEnd(r) { return !!r.toFailure && r.drawnMove >= 195 && r.peakMove >= r.drawnMove - 10; }
+  // One line for a result: on the model, for the kept cage.
+  function loadTestSummary(r) {
+    const counts = [[r.hinges.length, "bends", "bend", " for good"], [r.ruptures.length, "breaks", "break", ""], [r.buckled.length, "buckles", "buckle", ""]].filter(([n]) => n)
+      .map(([n, one, many, tail]) => n + " tube" + (n > 1 ? "s " + many : " " + one) + tail);
+    if (r.toFailure) return (loadTestHeldToEnd(r) ? "Still holds " : "Gives way at ") + loadTestDaN(r.peak) + " (" + loadTestTimesTest(r) + "), at " + r.deflection.toFixed(1) + " mm" + (counts.length ? ": " + counts.join(", ") : "") + ".";
+    return (r.collapsed ? "Holds at most " + loadTestDaN(r.peak) + " (" + Math.round(r.reached * 100) + "% of the load), at " + r.deflection.toFixed(1) + " mm"
+      : r.deflection.toFixed(1) + " mm deflection") + (counts.length ? ": " + counts.join(", ") : ", every tube elastic") + ".";
+  }
+  // The two cages' names when comparing: the open one's and the kept one's.
+  function loadTestCageName() { return (state.vehicle.name || "").trim() || "This " + NOUN; }
+  // (The same cage kept before a design change: told apart as the kept one.)
+  function loadTestKeptName() {
+    const n = loadTestKept && loadTestKept.name;
+    return !n ? "Kept " + NOUN : n === loadTestCageName() ? n + " (kept)" : n;
+  }
+  // A force (N) in daN, rounded: 10,125 daN.
+  function loadTestDaN(n) { return (Math.round(n / 100) * 10).toLocaleString("en-US") + " daN"; }
+  // ---- The load test report (PDF): every test, at its reference load ----
+  // Each "Where" a section, each load a subsection; each test its results
+  // (as its result box shows them) and a picture of the cage at the end of
+  // the push, seen from the side the load comes from.
+  let loadTestReporting = false;
+  function loadTestReportTests() {
+    const tests = [];
+    const sides = [["left", "Left"], ["right", "Right"]];
+    const add = (where, load, label, spec) => tests.push({ where, load, label, spec: Object.assign({ force: 1 }, spec) });
+    add("Main hoop", "Vertical", "", { kind: "main_vertical", side: "left" });
+    add("Main hoop", "Center", "", { kind: "main_center", side: "left" });
+    sides.forEach(([s, S]) => add("Main hoop", "Top corner", S, { kind: "main_corner", side: s }));
+    add("Front hoop", "Vertical", "", { kind: "front_vertical", side: "left" });
+    add("Front hoop", "Center", "", { kind: "front_center", side: "left" });
+    sides.forEach(([s, S]) => add("Front hoop", "Top corner", S, { kind: "front_corner", side: s }));
+    sides.forEach(([s, S]) => add("Front hoop", "Side", S, { kind: "front_side", side: s }));
+    sides.forEach(([s, S]) => add("A-pillar strike", "A-pillar", S, { kind: "a_pillar", side: s }));
+    sides.forEach(([s, S]) => add("Side impact", "Main hoop", S, { kind: "main_side", side: s }));
+    sides.forEach(([s, S]) => add("Side impact", "Door bars", S, { kind: "side_impact", side: s }));
+    sides.forEach(([s, S]) => add("Side impact", "Tree", S, { kind: "tree", side: s }));
+    sides.forEach(([s, S]) => [["side", "from the side"], ["45", "at 45°"], ["front", "from the front"]].forEach(([f, F]) =>
+      add("Side impact", "Dash bar", S + ", " + F, { kind: "dash", side: s, from: f })));
+    LOAD_TEST_FEET.forEach(([foot, name]) => {
+      const froms = /^front/.test(foot) ? [["front", "from the front"], ["45", "at 45°"], ["side", "from the side"]]
+        : /^backstay/.test(foot) ? [["front", "from the rear"], ["45", "at 45°"], ["side", "from the side"]] : [["side", "from the side"]];
+      froms.forEach(([f, F]) => add("Feet", name, F, { kind: "foot", foot, from: f }));
+    });
+    return tests;
+  }
+  // Where to look from for a test's picture (model axes: x to the rear, y
+  // to the right, z up): from the side the load comes from, above it and a
+  // little off to one side; a push straight down, from a 3/4 view above.
+  function loadTestReportView(spec, r) {
+    const d = r.dir || [0, 0, -1];
+    if (Math.abs(d[2]) > 0.8) return /^front/.test(spec.kind) ? [-1, -0.8, 1.1] : [1, -0.8, 1.1];
+    const tilt = Math.abs(d[0]) < 0.5 ? [-0.45, 0, 0] : [0, -0.45, 0];
+    return [-d[0] + tilt[0], -d[1] + tilt[1], -d[2] + 0.55];
+  }
+  // The tests run in a worker of their own (the part's own one stays free),
+  // one after the other.
+  function loadTestReportCompute(worker, cage, spec, weightKg) {
+    const job = { tubes: cage.geo.tubes, feet: cage.geo.feet, sections: cage.sections, spec, opts: { weightKg, pillarGusset: cage.pillarGusset, gussets: cage.geo.gussetBoxes || [] } };
+    const done = (out) => {
+      if (out.error) return { result: { error: "The load test couldn't be computed: " + out.error }, curves: [] };
+      if (out.result && out.result.error === "no cage") return { result: { error: "There's no cage to test." }, curves: [] };
+      const curves = out.curves || [];
+      if (out.frames) curves.frames = out.frames;
+      return { result: out.result, curves };
+    };
+    if (!worker) return Promise.resolve(done(window.CageStress.compute(job)));
+    return new Promise((resolve) => {
+      worker.onmessage = (ev) => resolve(done(ev.data));
+      worker.onerror = () => resolve(done(window.CageStress.compute(job)));
+      worker.postMessage(Object.assign({ id: 1 }, job));
+    });
+  }
+  // ---- Run all simulations: every test at its reference load, kept ----
+  // loadTestAll: { key (the cage and car weight they were run on -- the
+  // part's run key after its test), tests (loadTestReportTests, each with
+  // its r and curves) }. Shown by "Where" in collapsible sections; a test
+  // clicked is drawn on the model (and its result box filled) from what was
+  // kept, without running it again. The report uses them too while fresh.
+  let loadTestAll = null;
+  let loadTestAllBusy = null; // { i, n } while running
+  // Section numbers, as the report's (start: the first section's).
+  function loadTestNumber(tests, start) {
+    let wi = start - 1, li = 0, ti = 0, pw = null, pl = null;
+    tests.forEach((t) => {
+      if (t.where !== pw) { wi++; li = 0; pw = t.where; pl = null; }
+      if (t.load !== pl) { li++; ti = 0; pl = t.load; }
+      if (t.label) ti++;
+      t.whereNum = String(wi);
+      t.loadNum = wi + "." + li;
+      t.num = t.label ? t.loadNum + "." + ti : t.loadNum;
+    });
+    return tests;
+  }
+  const loadTestCageKey = (run) => (run && run.key ? run.key.split("|").slice(1).join("|") : null);
+  // (The cage on the model now, as syncLoadTest last took it -- not the
+  // last run's, which may still be the cage before a new one was loaded.)
+  let loadTestCurrentCageKey = null;
+  function loadTestAllFresh() { return !!loadTestAll && !!loadTestCurrentCageKey && loadTestCurrentCageKey === loadTestAll.key && !!loadTestRun && loadTestCageKey(loadTestRun) === loadTestAll.key && (!loadTestKept || loadTestAll.keptAt === loadTestKept.at); }
+  // (The kept cage's results, when they were run with it -- and it's still kept.)
+  function loadTestAllKept() { return !!loadTestKept && !!loadTestAll && loadTestAll.keptAt === loadTestKept.at; }
+  // The part's choices (state.loadTest) for a test's spec.
+  function loadTestChoicesFor(spec) {
+    const k = spec.kind;
+    if (/^(main|front)_(vertical|center|corner|side)$/.test(k) && k !== "main_side") { const [g, l] = k.split("_"); return { group: g, load: l, side: spec.side }; }
+    if (k === "a_pillar") return { group: "a_pillar", side: spec.side };
+    if (k === "main_side") return { group: "side_impact", impact: "main", side: spec.side };
+    if (k === "side_impact") return { group: "side_impact", impact: "door", side: spec.side };
+    if (k === "tree") return { group: "side_impact", impact: "tree", side: spec.side };
+    if (k === "dash") return { group: "side_impact", impact: "dash", side: spec.side, dashFrom: spec.from };
+    return { group: "foot", foot: spec.foot, from: spec.from };
+  }
+  const sameLoadTest = (a, b) => a.kind === b.kind && (a.side || "") === (b.side || "") && (a.foot || "") === (b.foot || "") && (a.from || "") === (b.from || "");
+  async function runAllLoadTests() {
+    const run = loadTestRun;
+    if (!run || !run.cage || loadTestAllBusy || loadTestReporting) return;
+    const cage = run.cage, weightKg = loadTestWeightKg() || 1200, key = loadTestCageKey(run);
+    // (A cage kept for comparison: each test run on it too, right after.)
+    const kept = loadTestKept;
+    const tests = loadTestReportTests();
+    loadTestNumber(tests, 1);
+    loadTestAllBusy = { i: 0, n: tests.length, tests, kept: !!kept };
+    render();
+    let worker = null;
+    try {
+      const src = (document.querySelector('script[src^="stress.js"]') || {}).src || "stress.js";
+      if (typeof Worker !== "undefined") worker = new Worker(src);
+    } catch (e) { worker = null; }
+    try {
+      for (let i = 0; i < tests.length; i++) {
+        loadTestAllBusy.i = i;
+        // (the list redrawn: the tests done so far, this one in red)
+        render();
+        const out = await loadTestReportCompute(worker, cage, tests[i].spec, weightKg);
+        tests[i].r = out.result;
+        tests[i].curves = out.curves;
+        if (kept) {
+          const ko = await loadTestReportCompute(worker, kept, tests[i].spec, weightKg);
+          tests[i].kr = ko.result;
+          tests[i].kcurves = ko.curves;
+        }
+      }
+      loadTestAll = { key, tests, keptAt: kept ? kept.at : null };
+    } finally {
+      if (worker) worker.terminate();
+      loadTestAllBusy = null;
+      render();
+    }
+  }
+  // A test from the list on the model: the part's choices set to it, and its
+  // kept result standing as the part's run (so nothing runs again).
+  function loadTestShowFromAll(t) {
+    if (!loadTestAllFresh()) return;
+    const lt = state.loadTest;
+    // (The test shown, clicked again: all the tests listed again.)
+    if (state.loadTestAllFocus && sameLoadTest(loadTestSpecBase(lt), t.spec)) { state.loadTestAllFocus = false; render(); return; }
+    // (Another: only it listed, so its result is in view just below.)
+    state.loadTestAllFocus = true;
+    Object.assign(lt, loadTestChoicesFor(t.spec), { forceRatio: 1, toFailure: false });
+    const spec = loadTestSpec(lt);
+    loadTestRun = Object.assign({}, loadTestRun, { key: loadTestKey(spec) + "|" + loadTestAll.key, spec: loadTestKey(spec), result: t.r, curves: t.curves });
+    // (and the kept cage's, as syncLoadTest keys it)
+    if (loadTestAllKept() && t.kr) loadTestKeptRun = { key: [loadTestKey(spec), loadTestWeightKg() || 1200, loadTestKept.at].join("|"), result: t.kr, curves: t.kcurves };
+    render();
+    // (its push played from the start)
+    setTimeout(loadTestReplay, 50);
+  }
+  function loadTestReplay() {
+    if (!window.CageView || !window.CageView.stressControl) return;
+    window.CageView.stressControl("seek", 0);
+    window.CageView.stressControl("play");
+  }
+  // The results, by "Where" in collapsible sections, each test a line to click.
+  function loadTestAllPanel() {
+    const busy = loadTestAllBusy;
+    if (!busy && !loadTestAllFresh()) {
+      return el("div", { class: "load-test-all" }, [
+        el("p", { class: "load-test-muted" }, [loadTestAll ? "The design or the car weight has changed since the simulations were run." : "Every test at its reference load, on this " + NOUN + "."]),
+        el("button", { class: "btn small", disabled: !loadTestRun || !loadTestRun.cage, onclick: runAllLoadTests }, [loadTestAll ? "Run them again" : "Run all simulations"]),
+      ]);
+    }
+    const cur = loadTestSpecBase(state.loadTest);
+    const tests = busy ? busy.tests : loadTestAll.tests;
+    const groups = [];
+    tests.forEach((t) => { let g = groups.find((x) => x.where === t.where); if (!g) { g = { where: t.where, num: t.whereNum, tests: [] }; groups.push(g); } g.tests.push(t); });
+    state.loadTestAllOpen = state.loadTestAllOpen || {};
+    const failedR = (r) => !!r && !r.error && (r.collapsed || r.deflection > r.limit);
+    const failed = (t) => failedR(t.r);
+    // Two cages (one kept for comparison, run with them): each test's result for both, in the cages' colors.
+    const two = busy ? busy.kept : loadTestAllKept();
+    const curName = (state.vehicle.name || "").trim() || "Current cage", keptName = two ? (loadTestKept.name || "Kept cage") : "";
+    // A test picked: it alone listed (its section's title with it), the others hidden till it's clicked again.
+    const focus = !busy && state.loadTestAllFocus ? tests.find((t) => sameLoadTest(cur, t.spec)) : null;
+    return el("div", { class: "load-test-all" }, [
+      busy ? el("p", { class: "load-test-all-running" }, ["Running test " + (busy.i + 1) + " of " + busy.n + (two ? ", on both cages" : "") + "…"])
+        : el("p", { class: "load-test-muted" }, [focus ? "Click the test again to list all the tests." : "Click a test to see it on the model and its full result below."]),
+      two ? el("div", { class: "load-test-all-legend" }, [
+        el("span", { class: "load-test-all-cage cage-current" }, [curName]),
+        el("span", { class: "load-test-all-cage cage-kept" }, [keptName]),
+      ]) : null,
+      ...groups.filter((g) => !focus || g.tests.includes(focus)).map((g) => {
+        // (its pass / fail count on its title: seen collapsed too)
+        const done = g.tests.filter((t) => t.r && !t.r.error), fail = done.filter(failed).length, pass = done.length - fail;
+        const kdone = two ? g.tests.filter((t) => t.kr && !t.kr.error) : [], kfail = kdone.filter((t) => failedR(t.kr)).length, kpass = kdone.length - kfail;
+        const counts = (p, f, cls) => el("span", { class: "load-test-all-counts" + (cls ? " " + cls : "") }, [
+          el("span", { class: "load-test-all-count ok" }, [p + " pass"]), el("span", { class: "load-test-muted" }, [" / "]),
+          el("span", { class: "load-test-all-count" + (f ? " over" : "") }, [f + " fail"])]);
+        const det = el("details", { class: "load-test-all-group", open: !!focus || state.loadTestAllOpen[g.where] !== false,
+          ontoggle: (e) => { state.loadTestAllOpen[g.where] = e.target.open; } }, [
+          el("summary", {}, [el("strong", {}, [g.num + ". " + g.where]), " ",
+            counts(pass, fail, two ? "cage-current" : ""),
+            two ? counts(kpass, kfail, "cage-kept") : null,
+            done.length < g.tests.length ? el("span", { class: "load-test-muted" }, [" (" + (g.tests.length - done.length) + " to run)"]) : null]),
+          ...g.tests.filter((t) => !focus || t === focus).map((t, k) => {
+            const running = busy && busy.tests[busy.i] === t;
+            const name = el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : "")]);
+            if (!t.r || (two && !t.kr)) return el("div", { class: "load-test-all-item" + (running ? " running" : " pending") + (two ? " two" : "") }, [
+              el("span", { class: "load-test-all-num" }, [t.num]), name,
+              el("span", { class: "load-test-all-head" }, [running ? "Running…" : ""]), el("span", {}),
+            ]);
+            const headOf = (r) => (r.error ? r.error : r.collapsed ? "Holds at most " + loadTestDaN(r.peak) : r.deflection.toFixed(1) + " mm");
+            const statusOf = (r) => el("span", { class: "load-test-all-status " + (r.error ? "muted" : failedR(r) ? "over" : "ok") }, [loadTestReportStatus(r).text]);
+            const on = !busy && sameLoadTest(cur, t.spec);
+            // (the one shown: its push played again)
+            const replay = on ? el("span", { class: "btn small secondary load-test-all-replay", role: "button", title: "Play this test's push again from the start",
+              onclick: (e) => { e.stopPropagation(); loadTestReplay(); } }, ["↻ Replay"]) : null;
+            if (two) {
+              // One line per cage, under the test's name.
+              const line = (r, cls) => el("span", { class: "load-test-all-line " + cls }, [el("span", { class: "load-test-all-head" }, [headOf(r)]), statusOf(r)]);
+              return el(busy ? "div" : "button", { class: "load-test-all-item two" + (on ? " on" : ""), onclick: busy ? null : () => loadTestShowFromAll(t) }, [
+                el("span", { class: "load-test-all-num" }, [t.num]), name,
+                el("span", { class: "load-test-all-both" }, [line(t.r, "cage-current"), line(t.kr, "cage-kept")]),
+                el("span", { class: "load-test-all-status" }, [replay]),
+              ]);
+            }
+            const st = statusOf(t.r);
+            if (replay) st.appendChild(replay);
+            return el(busy ? "div" : "button", { class: "load-test-all-item" + (on ? " on" : ""), onclick: busy ? null : () => loadTestShowFromAll(t) }, [
+              el("span", { class: "load-test-all-num" }, [t.num]), name,
+              el("span", { class: "load-test-all-head" }, [headOf(t.r)]),
+              st,
+            ]);
+          }),
+        ]);
+        return det;
+      }),
+    ]);
+  }
+  // From the library: Part 9 opened (the tests draw on its 3D view), and
+  // once its own test has run on this cage, its report started.
+  function startLoadTestReportFromLibrary() {
+    state.libraryOpen = false;
+    state.libraryNotice = null;
+    libraryCurrentShot = null;
+    state.activeTab = LOAD_TEST_PHASE;
+    loadTestRun = null;
+    render();
+    window.scrollTo({ top: 0 });
+    let tries = 0;
+    const go = () => {
+      const btn = document.querySelector(".load-test-report-row button");
+      if (btn && loadTestRun && loadTestRun.cage && !loadTestBusy) { generateLoadTestReport({ returnToLibrary: true }); return; }
+      if (++tries < 120 && state.activeTab === LOAD_TEST_PHASE) setTimeout(go, 250);
+    };
+    setTimeout(go, 250);
+  }
+  // While it runs, the page behind an overlay -- its progress and Cancel --
+  // so nothing else can be clicked (a click would redraw the part under it).
+  // text null: the overlay gone.
+  let loadTestReportCancel = false;
+  function loadTestReportOverlay(text) {
+    let o = document.getElementById("loadTestReportOverlay");
+    if (text == null) { if (o) o.remove(); return; }
+    if (!o) {
+      o = el("div", { id: "loadTestReportOverlay", class: "load-test-report-overlay", role: "dialog", "aria-modal": "true", "aria-label": "Generating the simulation test report" }, [
+        el("div", { class: "panel load-test-report-box" }, [
+          el("strong", {}, ["Generating the simulation test report"]),
+          el("p", { id: "loadTestReportProgress", class: "load-test-muted" }),
+          el("button", { class: "btn small secondary", onclick: (e) => { loadTestReportCancel = true; e.target.disabled = true; e.target.textContent = "Cancelling…"; } }, ["Cancel"]),
+        ]),
+      ]);
+      document.body.appendChild(o);
+    }
+    o.querySelector("#loadTestReportProgress").textContent = text;
+  }
+  // opts.returnToLibrary: started from the library -- back to it once done.
+  async function generateLoadTestReport(opts) {
+    const run = loadTestRun;
+    if (loadTestReporting || !run || !run.cage || !window.jspdf || !window.CageView.stressSnapshot) return;
+    loadTestReporting = true;
+    loadTestReportCancel = false;
+    loadTestReportOverlay("Starting…");
+    const cage = run.cage, weightKg = loadTestWeightKg() || 1200, w = Math.round(weightKg + 150);
+    const tests = loadTestReportTests();
+    let worker = null;
+    try {
+      const src = (document.querySelector('script[src^="stress.js"]') || {}).src || "stress.js";
+      if (typeof Worker !== "undefined") worker = new Worker(src);
+    } catch (e) { worker = null; }
+    // (A moment for the page to update -- a timer, not an animation frame:
+    // a tab in the background gets none. The pictures draw their own frame.)
+    const frame = () => new Promise((res) => setTimeout(res, 30));
+    try {
+      for (let i = 0; i < tests.length && !loadTestReportCancel; i++) {
+        loadTestReportOverlay("Running test " + (i + 1) + " of " + tests.length + ": " + tests[i].where + " -- " + tests[i].load + (tests[i].label ? ", " + tests[i].label : "") + "…");
+        const t = tests[i];
+        // (The simulations run already, on this cage and weight: their results.)
+        const kept = loadTestAllFresh() && loadTestAll.tests[i] && sameLoadTest(loadTestAll.tests[i].spec, t.spec) ? loadTestAll.tests[i] : null;
+        const out = kept ? { result: kept.r, curves: kept.curves } : await loadTestReportCompute(worker, cage, t.spec, weightKg);
+        t.r = out.result;
+        if (!t.r.error) {
+          window.CageView.showStress({ curves: out.curves, frames: out.curves.frames, stamp: t.r.stamp, fixed: t.r.fixed, marks: t.r.marks, scale: 1, limit: t.r.limit, fia: t.r.fia, fileColors: loadTestFileColors(cage), gussets: loadTestGussetMeshes(cage) });
+          await frame();
+          t.img = window.CageView.stressSnapshot({ from: loadTestReportView(t.spec, t.r), focus: t.r.stamp && t.r.stamp.center, maxWidth: 900 });
+        }
+      }
+      if (!loadTestReportCancel) {
+        loadTestReportOverlay("Writing the report…");
+        await frame();
+        buildLoadTestReportPdf(tests, cage, weightKg, w);
+      }
+    } catch (e) {
+      console.error("Load test report:", e);
+      window.alert("The load test report couldn't be written: " + (e && e.message || e));
+    } finally {
+      if (worker) worker.terminate();
+      loadTestReporting = false;
+      loadTestReportOverlay(null);
+      // (The part's own test back on the model -- or the library, if it was started there.)
+      if (opts && opts.returnToLibrary) state.libraryOpen = true;
+      render();
+      if (window.CageView.stressControl) window.CageView.stressControl("play");
+    }
+  }
+  // A test's results as its result box words them: [{ text, kind }] -- kind
+  // "big" (the headline), "over" (beyond the limit, giving way), "marks"
+  // (tubes that break, buckle, bend), or "" -- and its deflection meter.
+  function loadTestReportLines(r, labels) {
+    const box = loadTestResultBox("", r, labels);
+    const lines = [];
+    [...box.children].forEach((c) => {
+      if (c.classList.contains("load-test-cage-name") || c.classList.contains("load-test-meter") || c.classList.contains("load-test-meter-labels")) return;
+      const text = c.textContent.trim();
+      if (!text) return;
+      lines.push({ text, kind: c.classList.contains("load-test-big") ? "big" : c.classList.contains("load-test-over") ? "over" : c.classList.contains("load-test-break") ? "break" : c.classList.contains("load-test-yield") ? "yield" : "" });
+    });
+    return lines;
+  }
+  function loadTestReportStatus(r) {
+    if (r.error) return { text: "Not computed", color: [120, 120, 120] };
+    if (r.collapsed) return { text: "Gives way (holds " + Math.round(r.reached * 100) + "%)", color: [200, 40, 40] };
+    if (r.deflection > r.limit) return { text: "Beyond the " + r.limit + " mm " + (r.fia ? "limit" : "reference"), color: [200, 40, 40] };
+    return { text: "Within the " + r.limit + " mm " + (r.fia ? "limit" : "reference"), color: [30, 140, 60] };
+  }
+  function buildLoadTestReportPdf(tests, cage, weightKg, w) {
+    const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+    const PW = 210, PH = 297, M = 15, CW = PW - 2 * M;
+    let y = M;
+    const name = loadTestCageName();
+    const ascii = (s) => String(s).replace(/[‐-―]/g, "-").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/…/g, "...").replace(/≥/g, ">=").replace(/≤/g, "<=");
+    const text = (s, x, size, opts) => {
+      const o = opts || {};
+      doc.setFont("helvetica", o.bold ? "bold" : o.italic ? "italic" : "normal");
+      doc.setFontSize(size);
+      doc.setTextColor(...(o.color || [20, 20, 20]));
+      const lines = doc.splitTextToSize(ascii(s), o.width || CW - (x - M));
+      const lh = size * 0.42;
+      lines.forEach((l) => { if (y + lh > PH - M) { doc.addPage(); y = M; } doc.text(l, x, y + lh * 0.8); y += lh; });
+      y += o.after != null ? o.after : 1;
+    };
+    const room = (h) => { if (y + h > PH - M) { doc.addPage(); y = M; } };
+    const lbs = Math.round(weightKg * 2.20462);
+    // Cover: the cage, the car's weight, how it's tested, then every test at a glance.
+    text("Load test simulation report", M, 20, { bold: true, after: 2 });
+    text(name, M, 14, { bold: true, after: 1 });
+    text("Car weight " + Math.round(weightKg) + " kg (" + lbs + " lb). Reference loads: a multiple of w = car weight in kg + 150 kg = " + w + " daN. Generated " + new Date().toLocaleString() + ".", M, 9.5, { color: [80, 80, 80], after: 3 });
+    text("Disclaimer: these load tests are for illustration only. They're a simplified model of the cage as drawn, to compare designs -- not real simulations or load tests. They don't certify a cage, and they don't predict how it behaves in a crash.", M, 8.5, { italic: true, color: [90, 90, 90], after: 2 });
+    text("Every test is run at its reference load: the FIA's test force for an FIA test, else a load sized the same way (FIA limit 50 mm under load; the others are judged against a reference of 50 or 100 mm). Each picture shows the cage at the end of the push: each tube in its tubing's color (see Tubing), and where it's loaded past 40% of what it takes before bending for good, from green to red (bends for good) and purple (broken or buckled); the plate in blue and the deflection limit as a dashed amber outline.", M, 8.5, { color: [60, 60, 60], after: 4 });
+    // The tubing tested: the primary and secondary sizes (Part 2), then which
+    // bars are at each size, as the model's tubes are sized for the tests.
+    // Section numbers: 1 the tubing, 2 the summary, then a section per
+    // "Where" (3, 4...), a subsection per load (3.1...), and one per side or
+    // direction where a load has several (3.3.1...).
+    let wi = 2, li = 0, ti = 0, pw = null, pl = null;
+    tests.forEach((t) => {
+      if (t.where !== pw) { wi++; li = 0; pw = t.where; pl = null; }
+      if (t.load !== pl) { li++; ti = 0; pl = t.load; }
+      if (t.label) ti++;
+      t.whereNum = String(wi);
+      t.loadNum = wi + "." + li;
+      t.num = t.label ? t.loadNum + "." + ti : t.loadNum;
+    });
+    text("1. Tubing", M, 13, { bold: true, after: 1.5 });
+    const matLabel = (id) => (TUBE_MATERIALS.find(([m]) => m === id) || [id, id ? String(id) : "material not entered"])[1];
+    // (inches first, then mm -- 1.75" is 44.45 mm: rounded half up, 44.5)
+    const fmt = (mmv) => (mmv / 25.4).toFixed(3).replace(/0+$/, "").replace(/\.$/, "") + "\" (" + (Math.round(mmv * 10 + 1e-6) / 10) + " mm)";
+    ["primary", "secondary"].forEach((spec) => {
+      const v = getAnswer(spec + "_tubing").value || {};
+      const D = toMM(v.diameter), th = toMM(v.thickness);
+      const size = D != null && th != null ? fmt(D) + " x " + fmt(th) : "not entered -- taken as the FIA minimum, " + (spec === "primary" ? "45 x 2.5 mm" : "38 x 2.5 mm");
+      text((spec === "primary" ? "Primary" : "Secondary") + " tubing: " + matLabel(v.material) + ", " + size, M + 3, 9, { after: 0.8 });
+    });
+    const groups = new Map();
+    Object.entries(cage.sections || {}).forEach(([file, s]) => {
+      const key = s.material + "|" + s.D.toFixed(2) + "|" + s.t.toFixed(2);
+      if (!groups.has(key)) groups.set(key, { s, bars: [] });
+      groups.get(key).bars.push((cage.labels && cage.labels[file]) || loadTestBarLabel(file));
+    });
+    // (each with its color in the pictures)
+    const tubeColors = loadTestTubeColors();
+    [...groups.entries()].sort((a, b) => b[1].s.D - a[1].s.D || b[1].s.t - a[1].s.t).forEach(([key, { s, bars }]) => {
+      const mat = (window.CageStress.MATERIALS[s.material] || {}).label || s.material;
+      const hex = tubeColors.get(key) || "#9ca3af";
+      room(5);
+      doc.setFillColor(...[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+      doc.setDrawColor(150, 150, 150);
+      doc.rect(M + 3, y + 1, 7, 2.4, "FD");
+      text(mat + " " + fmt(s.D) + " x " + fmt(s.t) + ": " + [...new Set(bars)].sort().join(", ") + ".", M + 12, 8, { color: [70, 70, 70], after: 0.8 });
+    });
+    const a = (loadTestRun && loadTestRun.assumed) || {};
+    if (a.unclassified) text("Tubes not classified in Part 2 count as primary for the main hoop, front hoop / laterals and backstays, secondary for the rest.", M + 3, 8, { italic: true, color: [90, 90, 90], after: 0.8 });
+    y += 3;
+    text("2. Summary", M, 13, { bold: true, after: 1.5 });
+    let lastWhere = null;
+    tests.forEach((t) => {
+      if (t.where !== lastWhere) { room(10); text(t.whereNum + ". " + t.where, M, 10, { bold: true, after: 0.5 }); lastWhere = t.where; }
+      const st = loadTestReportStatus(t.r);
+      const head = t.r.error ? t.r.error : t.r.collapsed ? "holds at most " + loadTestDaN(t.r.peak) : t.r.deflection.toFixed(1) + " mm";
+      room(5);
+      doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(20, 20, 20);
+      doc.text(ascii(t.num + "  " + t.load + (t.label ? " -- " + t.label : "")), M + 3, y + 3);
+      doc.text(ascii(head), M + 85, y + 3);
+      doc.setTextColor(...st.color);
+      doc.text(ascii(st.text), M + 125, y + 3);
+      y += 4.4;
+    });
+    // The tests, a section per "Where", a subsection per load.
+    lastWhere = null;
+    let lastLoad = null;
+    tests.forEach((t) => {
+      const r = t.r;
+      // (a block: the picture on the left, fitted in 80 x 70 mm, the results beside it)
+      let imgW = 0, imgH = 0;
+      if (t.img) {
+        try {
+          const p = doc.getImageProperties(t.img);
+          const k = Math.min(80 / p.width, 70 / p.height);
+          imgW = p.width * k; imgH = p.height * k;
+        } catch (e) { imgW = imgH = 0; }
+      }
+      const blockH = Math.max(imgH, 45) + 12;
+      if (t.where !== lastWhere) { doc.addPage(); y = M; text(t.whereNum + ". " + t.where, M, 16, { bold: true, after: 2 }); lastWhere = t.where; lastLoad = null; }
+      // (a subsection title kept with its first test)
+      if (t.load !== lastLoad) { room(blockH + 9); text(t.loadNum + " " + t.load, M, 12.5, { bold: true, after: 1.5 }); lastLoad = t.load; }
+      room(blockH);
+      const top = y;
+      if (t.label) text(t.num + " " + t.label, M, 10.5, { bold: true, after: 1 });
+      const descTop = y;
+      if (t.img && imgH) { try { doc.addImage(t.img, "JPEG", M, descTop, imgW, imgH); } catch (e) { /* no picture */ } }
+      const x = M + (imgH ? 85 : 0), width = PW - M - x;
+      text(loadTestDescription(t.spec, w), x, 8, { width, color: [90, 90, 90], after: 2 });
+      if (r.error) text(r.error, x, 9.5, { width, color: [200, 40, 40] });
+      else {
+        loadTestReportLines(r, cage.labels).forEach((l) => {
+          if (l.kind === "big") {
+            text(l.text, x, 11, { width, bold: true, color: r.collapsed ? [200, 40, 40] : [20, 20, 20], after: 1.5 });
+            // The deflection against the limit, as the result box's meter.
+            const pct = r.collapsed ? 1 : Math.min(1, r.deflection / r.limit), over = r.collapsed || r.deflection > r.limit;
+            doc.setFillColor(225, 228, 232); doc.rect(x, y, width, 2.4, "F");
+            doc.setFillColor(...(over ? [230, 110, 100] : [110, 200, 140])); doc.rect(x, y, Math.max(0.5, width * pct), 2.4, "F");
+            y += 3.4;
+            doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(110, 110, 110);
+            doc.text("0", x, y + 2.4);
+            doc.text((r.fia ? "FIA limit " : "Reference ") + r.limit + " mm", x + width, y + 2.4, { align: "right" });
+            y += 4.5;
+          } else text(l.text, x, 9, { width, color: l.kind === "over" || l.kind === "break" ? [200, 40, 40] : l.kind === "yield" ? [170, 110, 0] : [40, 40, 40], after: 1.2 });
+        });
+      }
+      y = Math.max(y, descTop + imgH) + 6;
+      if (y < top) y = top;
+    });
+    doc.save((name || NOUN).replace(/[\\/:*?"<>|]+/g, "-") + " - load test report.pdf");
+  }
+  // Or compare with a cage from the library: a saved rollcage or a
+  // template, without opening it -- its design put on the 3D model just
+  // long enough to take its geometry, tube sizes and A-pillar gussets
+  // (loadTestCaptureCage), then this one's put back.
+  function loadTestLibraryPicker() {
+    return el("button", { class: "btn small secondary load-test-library-pick", title: "Pick a saved " + NOUN + " or a template in the " + CFG.libraryName.toLowerCase(),
+      onclick: () => { state.libraryPick = loadTestKeepFromLibrary; state.libraryTemplatesOnly = false; state.librarySelectedId = null; state.libraryOpen = true; render(); } },
+      ["Compare with a cage from the " + CFG.libraryName.toLowerCase() + "…"]);
+  }
+  function loadTestKeepFromLibrary(value) {
+    let rec = null;
+    if (value.startsWith("saved:")) rec = loadAll()[value.slice(6)];
+    else {
+      const t = (window.ROLLCAGE_TEMPLATES || []).find((x) => "template:" + x.templateId === value);
+      if (t) rec = { vehicle: t.vehicle, pathId: t.pathId || "new_construction", answers: t.answers };
+    }
+    if (!rec) return;
+    const cage = loadTestCaptureCage(rec);
+    if (!cage) return;
+    loadTestKept = Object.assign({ name: (rec.vehicle && rec.vehicle.name) || "", at: Date.now() }, cage);
+    loadTestKeptRun = null;
+    render();
+  }
+  // A cage's geometry, tube sizes and A-pillar gussets as the load test
+  // takes them -- from its record (vehicle, pathId, answers), put on the 3D
+  // model for a moment; the open one's then put back.
+  function loadTestCaptureCage(rec) {
+    if (!window.CageView || !window.CageView.stressGeometry) return null;
+    const keep = { vehicle: state.vehicle, pathId: state.pathId, answers: state.answers };
+    try {
+      const org = rec.vehicle && rec.vehicle.org && rec.vehicle.org !== "none" ? rec.vehicle.org : "fia";
+      state.vehicle = Object.assign(JSON.parse(JSON.stringify(rec.vehicle || {})), { org: knownOrg(org) });
+      state.pathId = rec.pathId || "new_construction";
+      if (!RULES[state.vehicle.org] || !RULES[state.vehicle.org].paths[state.pathId]) state.pathId = Object.keys(RULES[state.vehicle.org].paths)[0];
+      state.answers = JSON.parse(JSON.stringify(rec.answers || {}));
+      normalizeUnavailableChoices();
+      syncImpliedAnswers();
+      applyCageModel();
+      const geo = window.CageView.stressGeometry();
+      if (!geo) return null;
+      const assumed = {}, sections = {};
+      geo.tubes.forEach((p) => { sections[p.file] = loadTestSection(p.file, assumed); });
+      const pillarGusset = { left: geo.gussets.includes("A-pillar gusset left.stl"), right: geo.gussets.includes("A-pillar gusset right.stl") };
+      return { geo, sections, pillarGusset, labels: loadTestLabels(geo) };
+    } catch (e) {
+      return null;
+    } finally {
+      state.vehicle = keep.vehicle; state.pathId = keep.pathId; state.answers = keep.answers;
+      applyCageModel();
+    }
+  }
+  // The comparison view: below the model on a wide screen, in Part 9's place
+  // for the other parts (always, so its buttons are there to pick a cage).
+  function loadTestComparesInSide() { return isWideLayout(); }
+  function renderLoadTestPart(root) {
+    const lt = loadTestState();
+    const set = (patch) => { Object.assign(state.loadTest, patch); render(); };
+    const seg = (options, value, key) => el("div", { class: "load-test-seg" }, options.map(([id, label]) =>
+      el("button", { class: "btn small" + (value === id ? "" : " secondary"), onclick: () => set({ [key]: id }) }, [label])));
+    const panel = el("div", { class: "panel load-test-part" });
+    panel.appendChild(el("h2", {}, [PHASE_LABELS[LOAD_TEST_PHASE]]));
+    if (LOAD_TEST_IN_REVIEW) panel.appendChild(el("p", { class: "load-test-review-note" }, [
+      el("strong", {}, ["In review: "]), "this part is only shown to the people reviewing it, before it's released to everyone. Please send your comments, and anything that looks wrong, to ",
+      el("a", { href: "mailto:info@frogracing.us?subject=" + encodeURIComponent("Load test simulations review") }, ["info@frogracing.us"]), ".",
+    ]));
+    panel.appendChild(el("p", { class: "safety-score-disclaimer load-test-disclaimer" }, ["Disclaimer: these load tests are for illustration only. They're a simplified model of the cage as drawn, to compare designs -- not real simulations or load tests. They don't certify a cage, and they don't predict how it behaves in a crash."]));
+    // 3 options: run 1 simulation (picked below), run them all (listed by
+    // "Where", one clicked shown on the model), or the PDF report of them all.
+    const all = lt.mode === "all";
+    const reportBtn = el("button", { class: "btn small secondary", title: "Run every test at its reference load on this cage and download the results, with a picture of each, as a PDF",
+      onclick: () => generateLoadTestReport() }, ["Generate test report (PDF)"]);
+    if (loadTestReporting) { reportBtn.disabled = true; reportBtn.textContent = "Generating the report…"; }
+    const modeBtn = (id, label) => el("button", { class: "btn small" + ((id === "all") === all ? "" : " secondary"), disabled: !!loadTestAllBusy,
+      onclick: () => {
+        // (All of them: at their reference load -- the one shown too.)
+        if (id === "all") Object.assign(lt, { mode: "all", forceRatio: 1, toFailure: false });
+        else lt.mode = "one";
+        render();
+        if (id === "all" && !loadTestAllFresh()) setTimeout(() => { if (loadTestRun && loadTestRun.cage) runAllLoadTests(); }, 0);
+      } }, [label]);
+    panel.appendChild(el("div", { class: "load-test-report-row" }, [modeBtn("one", "Run 1 simulation"), modeBtn("all", "Run all simulations"), reportBtn]));
+    panel.appendChild(el("p", { class: "load-test-intro" }, [all
+      ? "Every test at its reference load. FIA test forces are based on the weight of the car."
+      : "Choose where to apply the load on the cage and the intensity of the force applied. FIA test forces are based on the weight of the car."]));
+    const rows = [];
+    rows.push(["Where", seg([["main", "Main hoop"], ["front", "Front hoop"], ["a_pillar", "A-pillar strike"], ["side_impact", "Side impact"], ["foot", "Feet"]], lt.group, "group")]);
+    if (lt.group === "main" || lt.group === "front") {
+      rows.push(["Load", seg([["vertical", "Vertical"], ["center", "Center"], ["corner", "Top corner"]].concat(lt.group === "front" ? [["side", "Side"]] : []), lt.load, "load")]);
+      if (lt.load === "corner" || lt.load === "side") rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
+    } else if (lt.group === "side_impact") {
+      rows.push(["On", seg([["main", "Main hoop"], ["door", "Door bars"], ["tree", "Tree"], ["dash", "Dash bar"]], lt.impact || "door", "impact")]);
+      rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
+      if (lt.impact === "dash") rows.push(["From", seg([["side", "The side"], ["45", "45°"], ["front", "The front"]], lt.dashFrom || "side", "dashFrom")]);
+    } else if (lt.group === "a_pillar") {
+      rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
+    } else {
+      rows.push(["Foot", seg(LOAD_TEST_FEET, lt.foot, "foot")]);
+      if (/^front/.test(lt.foot)) rows.push(["From", seg([["front", "The front"], ["45", "45°"], ["side", "The side"]], lt.from, "from")]);
+      else if (/^backstay/.test(lt.foot)) rows.push(["From", seg([["rear", "The rear"], ["45", "45°"], ["side", "The side"]], lt.from === "front" ? "rear" : lt.from, "from")]);
+      else rows.push(["From", el("span", { class: "load-test-muted" }, ["The side"])]);
+    }
+    // (A rear foot's "from the rear" is spec.from "front"/"rear": both mean along the car.)
+    if (lt.group === "foot" && /^backstay/.test(lt.foot) && lt.from === "rear") lt.from = "front";
+    const spec = loadTestSpec(lt);
+    const test = window.CageStress && window.CageStress.TESTS[spec.kind];
+    const weightEntered = loadTestWeightKg();
+    const w = Math.round((weightEntered || 1200) + 150);
+    // The force: a slider in daN, 0 to twice the test's own load, marked at
+    // that load (kept as a share of it, so it carries over to another load).
+    if (test) {
+      const def = Math.round(test.factor * w);
+      const max = Math.ceil((def * 2) / 100) * 100;
+      const step = Math.max(10, Math.round(def / 200 / 10) * 10);
+      const cur = Math.round(def * (lt.forceRatio || 1));
+      const fmt = (v) => v.toLocaleString("en-US") + " daN";
+      const forceLabel = el("span", { class: "load-test-scale-label" });
+      // The test's own load: the FIA's test force, or (not an FIA test) the
+      // reference load it's sized like.
+      const showForce = (v) => {
+        forceLabel.textContent = lt.toFailure ? "Until it gives way"
+          : fmt(v) + (Math.abs(v - def) < step / 2 ? (test.fia ? " (FIA test force)" : " (reference load)") : " (" + Math.round((v / def) * 100) + "%)");
+      };
+      showForce(cur);
+      const ticks = el("datalist", { id: "loadTestForceTicks" }, [el("option", { value: String(def) })]);
+      rows.push(["Force", el("div", { class: "load-test-force" }, [
+        el("div", { class: "load-test-force-slider" }, [
+          el("input", { type: "range", min: "0", max: String(max), step: String(step), value: String(cur), list: "loadTestForceTicks",
+            "aria-label": "Force, in daN", disabled: !!lt.toFailure,
+            oninput: (e) => showForce(parseFloat(e.target.value)),
+            onchange: (e) => {
+              const v = parseFloat(e.target.value);
+              set({ forceRatio: Math.abs(v - def) < step / 2 ? 1 : Math.max(0.001, v / def) });
+            } }),
+          ticks,
+          // The test's own load, marked under the slider.
+          el("span", { class: "load-test-force-mark", style: "left:" + ((def / max) * 100).toFixed(2) + "%", title: (test.fia ? "The FIA's test force: " : "This test's reference load: ") + fmt(def) }, [test.fia ? "FIA" : "reference"]),
+        ]),
+        forceLabel,
+        !lt.toFailure && Math.abs(cur - def) >= step / 2 ? el("button", { class: "btn small secondary", onclick: () => set({ forceRatio: 1 }) }, ["Back to " + fmt(def)]) : null,
+        // Or pushed on until the cage gives way, however far past that.
+        el("button", { class: "btn small" + (lt.toFailure ? "" : " secondary"), "aria-pressed": lt.toFailure ? "true" : "false",
+          title: lt.toFailure ? "Back to the force on the slider" : "Push on until the cage gives way (up to 200 mm), whatever force it takes",
+          onclick: () => set({ toFailure: !lt.toFailure }) }, [lt.toFailure ? "Pushing to failure" : "Push to failure"]),
+      ])]);
+      // What the test is, right under its force.
+      rows.push([null, el("p", { class: "load-test-what" }, [(lt.toFailure ? "Pushed until the cage gives way (up to 200 mm), on the same place: " : "") + loadTestDescription(spec, w) + " (w = car weight in kg + 150 kg.) " +
+        (test.fia ? "FIA limit: " + test.limit + " mm under load, and no breakage." : "Not an FIA test: " + test.limit + " mm, the FIA's limit for its own tests, as a reference.")])]);
+    }
+    // Car weight, in kg or lb (the force follows it).
+    const unit = lt.weightUnit === "lb" ? "lb" : "kg";
+    const shownWeight = (kg) => (kg ? String(Math.round(unit === "lb" ? kg * 2.20462 : kg)) : "");
+    const weightInput = el("input", { type: "number", id: "loadTestWeight", min: "100", max: "12000", step: "10", value: shownWeight(weightEntered), placeholder: unit === "lb" ? "2650" : "1200",
+      "aria-label": "Car weight", onchange: (e) => { const v = parseFloat(e.target.value); set({ weightKg: v > 0 ? (unit === "lb" ? v / 2.20462 : v) : null }); } });
+    rows.push(["Car weight", el("div", { class: "load-test-controls" }, [weightInput,
+      el("select", { "aria-label": "Weight unit", onchange: (e) => set({ weightUnit: e.target.value }) }, [["kg", "kg"], ["lb", "lb"]].map(([v, l]) => el("option", { value: v, selected: unit === v }, [l]))),
+      weightEntered ? null : el("span", { class: "load-test-muted" }, [" not entered: " + (unit === "lb" ? "2650 lb" : "1200 kg") + " assumed"])])]);
+    // The animation: the push replayed step by step -- play/pause, a step at a
+    // time back or forward, to either end, scrub, speed (cage_view.js stressControl).
+    const ctl = (cmd, v) => window.CageView && window.CageView.stressControl && window.CageView.stressControl(cmd, v);
+    const playBtn = el("button", { class: "btn small", id: "loadTestPlay", title: "Play / pause", onclick: () => ctl(playBtn.dataset.playing === "1" ? "pause" : "play") }, ["⏸"]);
+    const scrub = el("input", { type: "range", min: "0", max: "1000", step: "1", value: "1000", id: "loadTestScrub", "aria-label": "Step",
+      oninput: (e) => ctl("seek", parseInt(e.target.value, 10) / 1000) });
+    const stepLabel = el("span", { class: "load-test-scale-label load-test-step-label", id: "loadTestStepLabel" });
+    rows.push(["Steps", el("div", { class: "load-test-anim" }, [
+      el("button", { class: "btn small secondary", title: "To the start", onclick: () => ctl("seek", 0) }, ["⏮"]),
+      el("button", { class: "btn small secondary", title: "A step back", onclick: () => ctl("step", -1) }, ["◀"]),
+      playBtn,
+      el("button", { class: "btn small secondary", title: "A step forward", onclick: () => ctl("step", 1) }, ["▶"]),
+      el("button", { class: "btn small secondary", title: "To the end", onclick: () => ctl("seek", 1) }, ["⏭"]),
+      scrub,
+      el("select", { title: "Speed", onchange: (e) => ctl("speed", parseFloat(e.target.value)) }, [0.25, 0.5, 1, 2, 4].map((x) =>
+        el("option", { value: String(x), selected: x === loadTestSpeed }, [x + "×"]))),
+      stepLabel,
+    ])]);
+    let lastS = null, lastR = null;
+    ctl("listen", (st) => {
+      if (st.s != null) { lastS = st.s; lastR = st.R; }
+      loadTestSpeed = st.speed;
+      playBtn.dataset.playing = st.playing ? "1" : "0";
+      playBtn.textContent = st.playing ? "⏸" : "▶ Play";
+      if (document.activeElement !== scrub && st.n > 1) scrub.value = String(Math.round((st.k / (st.n - 1)) * 1000));
+      stepLabel.textContent = st.n > 1 ? "Step " + (st.k + 1) + "/" + st.n + (lastS != null ? ": " + lastS.toFixed(1) + " mm, " + loadTestDaN(lastR) : "") : "";
+    });
+    // Running them all: in place of the choices, the results; then the car
+    // weight, the steps of the test shown and its description.
+    if (all) {
+      // (the steps and the description of the test shown only once there are results to show one from)
+      const showOne = !loadTestAllBusy && loadTestAllFresh();
+      const keep = rows.filter(([label]) => label === "Car weight" || (showOne && (label === "Steps" || label === null)));
+      rows.length = 0;
+      rows.push([null, loadTestAllPanel()], ...keep);
+    }
+    // (A row with no label: a line across, the test's description.)
+    rows.forEach(([label, ctl2]) => panel.appendChild(label == null ? ctl2 : el("div", { class: "load-test-row" }, [el("span", { class: "load-test-row-label" }, [label]), ctl2])));
+    panel.appendChild(el("div", { id: "loadTestResults", class: "load-test-result" }));
+    // The tube colors: by load (the palette below) or by tubing (filled in with the results).
+    panel.appendChild(el("div", { id: "loadTestTubing" }));
+    panel.appendChild(el("div", { class: "load-test-legend" }, [
+      el("span", { class: "load-test-legend-bar" }),
+      // (where cage_view.js's utilColor puts them, on a 0-150% scale)
+      el("div", { class: "load-test-legend-labels" }, [["0", 0], ["50%", 33.3], ["75%", 50], ["bends for good", 66.7], ["broken", 100]].map(([t, x]) =>
+        el("span", { style: "left:" + x + "%" }, [t]))),
+    ]));
+    panel.appendChild(el("div", { class: "load-test-marks" }, [["yield", "Stretches"], ["hinge", "Bends for good"], ["rupture", "Breaks"], ["buckle", "Buckles"]].map(([k, t]) =>
+      el("span", {}, [el("span", { class: "load-test-dot " + k }), t]))));
+    panel.appendChild(el("p", { id: "loadTestNotes", class: "load-test-notes" }));
+    root.appendChild(panel);
+    if (!loadTestComparesInSide()) root.appendChild(loadTestCompareBox());
+    fillLoadTestResults();
+  }
+  function fillLoadTestResults() {
+    const box = document.getElementById("loadTestResults");
+    if (!box) return;
+    // (Running them all, or none run yet: no old result standing below the list.)
+    if (state.loadTest && state.loadTest.mode === "all" && (loadTestAllBusy || !loadTestAllFresh())) {
+      box.innerHTML = "";
+      syncLoadTestViewer(true, loadTestAllBusy ? "Running all simulations…" : "");
+      return;
+    }
+    const lt = state.loadTest;
+    const key = loadTestKey(loadTestSpec(lt));
+    const run = loadTestRun && loadTestRun.spec === key ? loadTestRun : null;
+    const r = run && run.result;
+    const kr = loadTestKept && loadTestKeptRun && loadTestKeptRun.key.split("|")[0] === key ? loadTestKeptRun.result : null;
+    // (Comparing: each in its color, as its 3D view's border.)
+    const kids = [loadTestResultBox(loadTestCageName(), loadTestBusy ? null : r, run && run.cage && run.cage.labels, loadTestKept ? "cage-current" : "")];
+    if (loadTestKept) {
+      kids.push(loadTestResultBox(loadTestKeptName(), kr, loadTestKept.labels, "cage-kept"));
+      if (r && !r.error && !loadTestBusy && kr && !kr.error) kids.push(loadTestVerdictBox(r, kr, run, loadTestKeptRun));
+    }
+    box.innerHTML = "";
+    kids.forEach((k) => k && box.appendChild(k));
+    syncLoadTestViewer(true, loadTestBusy || !r ? "Computing…" : r.error ? r.error : loadTestSummary(r), r && !r.error && !r.toFailure && (r.collapsed || r.deflection > r.limit));
+    const info = document.getElementById("loadTestKeptInfo");
+    if (info) {
+      // (Its name is in the box's header: "Comparing with <name>".)
+      info.textContent = !kr ? "Computing…" : kr.error ? kr.error : loadTestSummary(kr);
+    }
+    fillLoadTestNotes(run);
+    const tub = document.getElementById("loadTestTubing");
+    if (tub) { tub.innerHTML = ""; if (run && run.cage) tub.appendChild(loadTestTubingLegend()); }
+  }
+  // One cage's results, in a box of its own under its name -- the same for
+  // the current cage and the one it's compared with. r null: still computing.
+  function loadTestResultBox(name, r, labels, cls) {
+    const kids = [el("div", { class: "load-test-cage-name" }, [name])];
+    if (!r) {
+      kids.push(el("p", { class: "load-test-busy" }, ["Computing…"]));
+    } else if (r.error) {
+      kids.push(el("p", { class: "load-test-error" }, [r.error]));
+    } else {
+      const pct = Math.min(100, (r.deflection / r.limit) * 100);
+      // (Pushed to failure: its deflection at the most it held, against the limit.)
+      const within = r.deflection <= r.limit && (!r.collapsed || r.toFailure);
+      // (A kept cage's bars by its own names.)
+      const label = (f) => (labels && labels[f]) || loadTestBarLabel(f);
+      const list = (files) => files.map(label).join(", ");
+      kids.push(
+        r.toFailure
+          ? el("div", { class: "load-test-big" }, [
+            el("span", { class: "load-test-value" }, [(loadTestHeldToEnd(r) ? "Still holds " : "Gives way at ") + loadTestDaN(r.peak)]),
+            el("span", {}, [" (" + loadTestTimesTest(r) + "), at " + r.deflection.toFixed(1) + " mm" + (loadTestHeldToEnd(r) ? ": it doesn't give way within 200 mm" : "")]),
+          ])
+          : r.collapsed
+          ? el("div", { class: "load-test-big" }, [
+            el("span", { class: "load-test-value over" }, ["Holds at most " + loadTestDaN(r.peak)]),
+            el("span", {}, [" (" + Math.round(r.reached * 100) + "% of the " + loadTestDaN(r.force) + " load), at " + r.deflection.toFixed(1) + " mm; shown pushed in " + Math.round(r.drawnMove) + " mm"]),
+          ])
+          : el("div", { class: "load-test-big" }, [
+            el("span", { class: "load-test-value" }, [r.deflection.toFixed(1) + " mm"]),
+            el("span", {}, [" deflection under " + loadTestDaN(r.force)]),
+          ]),
+        el("div", { class: "load-test-meter" }, [el("div", { class: "load-test-meter-fill" + (within ? "" : " over"), style: "width:" + (r.collapsed && !r.toFailure ? 100 : pct).toFixed(1) + "%" })]),
+        el("div", { class: "load-test-meter-labels" }, [el("span", {}, ["0"]), el("span", {}, [(r.fia ? "FIA limit " : "Reference ") + r.limit + " mm"])]),
+        // (Pushed to failure, stopped short of 200 mm: past that the cage
+        // folds without carrying load -- a mechanism -- and can't be pushed on.)
+        r.toFailure ? (!loadTestHeldToEnd(r) && r.drawnMove < 195
+          ? el("p", { class: "load-test-muted" }, ["The push stops at " + r.drawnMove.toFixed(1) + " mm, once the cage has given way: past its peak, " + (r.unstable ? "it buckles sideways as a whole and " : "") + "the force it takes falls off."]) : null)
+          : r.collapsed
+          ? el("p", { class: "load-test-over" }, [(r.unstable
+            ? "The cage can't carry this load: it gives way sideways, buckling as a whole -- a hoop with no diagonal (or nothing else bracing it) folds over"
+            : "The cage can't carry this load: pushed further, it folds rather than holding more") + (r.fia ? ", so it wouldn't pass this FIA test." : ".")])
+          : within ? null : el("p", { class: "load-test-over" }, [r.fia ? "Beyond the FIA's " + r.limit + " mm: this cage wouldn't pass this test." : "Beyond the " + r.limit + " mm reference."]),
+        r.ruptures.length ? el("p", { class: "load-test-break load-test-mark-rupture" }, [el("span", { class: "load-test-dot rupture" }), "Breaks" + (r.ruptureWelds ? " (" + r.ruptureWelds + " at a weld)" : "") + ": " + list(r.ruptures) + "."]) : null,
+        r.buckled.length ? el("p", { class: "load-test-break load-test-mark-buckle" }, [el("span", { class: "load-test-dot buckle" }), "Buckles: " + list(r.buckled) + "."]) : null,
+        r.hinges.length ? el("p", { class: "load-test-yield load-test-mark-hinge" }, [el("span", { class: "load-test-dot hinge" }), "Bends for good: " + list(r.hinges) + "."]) : null,
+        r.stretched.length ? el("p", { class: "load-test-yield load-test-mark-yield" }, [el("span", { class: "load-test-dot yield" }), "Stretches for good: " + list(r.stretched) + "."]) : null,
+        r.marks.length ? null : el("p", {}, ["Every tube stays elastic: the cage springs back. Most loaded: " + Math.round(r.maxUtil * 100) + "% of what " + (r.worstFile ? label(r.worstFile) : "a tube") + " takes before it bends for good."]));
+    }
+    return el("div", { class: "load-test-result-box" + (cls ? " " + cls : "") }, kids);
+  }
+  // Which of the two does better under this load, and by how much: a cage
+  // that carries the load beats one that gives way (then the one holding
+  // more), then fewer broken tubes, then less deflection, then fewer tubes
+  // bent for good.
+  function loadTestVerdictBox(r, kr, run, keptRun) {
+    const a = loadTestCageName(), b = loadTestKeptName();
+    const lines = [];
+    let better = 0; // 1: the current cage, -1: the kept one
+    if (r.collapsed || kr.collapsed) {
+      if (r.collapsed && kr.collapsed) {
+        // (By the most each held -- its share of the load stops at 100%, and
+        // pushed to failure both pass it. Within 1%: the same.)
+        better = Math.abs(r.peak - kr.peak) <= 0.01 * Math.max(r.peak, kr.peak) ? 0 : Math.sign(r.peak - kr.peak);
+        lines.push(better ? (better > 0 ? a : b) + " holds more before it gives way: " + loadTestDaN(Math.max(r.peak, kr.peak)) + " against " + loadTestDaN(Math.min(r.peak, kr.peak)) + "." : "Both give way at the same load.");
+      } else {
+        better = r.collapsed ? -1 : 1;
+        lines.push((better > 0 ? a : b) + " carries the load; " + (better > 0 ? b : a) + " gives way.");
+      }
+    }
+    if (!better && r.ruptures.length !== kr.ruptures.length) {
+      better = r.ruptures.length < kr.ruptures.length ? 1 : -1;
+      lines.push((better > 0 ? a : b) + " has fewer broken tubes (" + Math.min(r.ruptures.length, kr.ruptures.length) + " against " + Math.max(r.ruptures.length, kr.ruptures.length) + ").");
+    }
+    if (!r.collapsed && !kr.collapsed) {
+      const diff = r.deflection - kr.deflection;
+      if (Math.abs(diff) < 0.05) lines.push("Both deflect " + r.deflection.toFixed(1) + " mm.");
+      else {
+        const less = diff < 0 ? 1 : -1;
+        const lo = Math.min(r.deflection, kr.deflection), hi = Math.max(r.deflection, kr.deflection);
+        lines.push((less > 0 ? a : b) + " deflects " + Math.round(((hi - lo) / hi) * 100) + "% less than " + (less > 0 ? b : a) + ": " + lo.toFixed(1) + " mm against " + hi.toFixed(1) + " mm.");
+        if (!better) better = less;
+      }
+      const ra = r.deflection <= r.limit, rb = kr.deflection <= kr.limit;
+      lines.push(ra && rb ? "Both stay within the " + (r.fia ? "FIA limit" : "reference") + " of " + r.limit + " mm." : !ra && !rb ? "Neither stays within the " + (r.fia ? "FIA limit" : "reference") + " of " + r.limit + " mm."
+        : (ra ? a : b) + " stays within the " + (r.fia ? "FIA limit" : "reference") + " of " + r.limit + " mm; " + (ra ? b : a) + " doesn't.");
+    }
+    const bentA = r.hinges.length, bentB = kr.hinges.length;
+    if (bentA !== bentB) {
+      lines.push("Tubes bending for good: " + bentA + " for " + a + ", " + bentB + " for " + b + ".");
+      if (!better) better = bentA < bentB ? 1 : -1;
+    }
+    const why = loadTestWhy(r, kr, run, keptRun, a, b);
+    return el("div", { class: "load-test-result-box load-test-verdict" }, [
+      el("div", { class: "load-test-cage-name" }, [better ? "Better under this load: " + (better > 0 ? a : b) : "Same result under this load"]),
+      ...lines.map((t) => el("p", {}, [t])),
+      why.length ? el("div", { class: "load-test-why" }, [el("strong", {}, ["Why"]), ...why.map((t) => el("p", {}, [t]))]) : null,
+    ]);
+  }
+  // Why the two differ: what's different about them (tubing, gussets, the
+  // tubes that bend), and -- when both bend for good well below the load --
+  // why a small difference in strength shows as a big one in deflection:
+  // past that point the force rises only slowly as the cage deflects (read
+  // off each one's push, step by step).
+  function loadTestWhy(r, kr, run, keptRun, a, b) {
+    const out = [];
+    const ca = run && run.cage, cb = loadTestKept;
+    // (their tubing, as the legend lists it)
+    // (the sizes and materials themselves -- not how many bars each has: a design with more bars has more)
+    const specs = (c) => loadTestTubeGroups(c).map((g) => loadTestSpecLabel(g.s)).join(", ");
+    if (ca && cb && specs(ca) !== specs(cb)) out.push("Their tubing differs -- " + a + ": " + specs(ca) + "; " + b + ": " + specs(cb) + ".");
+    if ((r.gussets || 0) !== (kr.gussets || 0)) out.push("Gusseted joints: " + (r.gussets || 0) + " for " + a + ", " + (kr.gussets || 0) + " for " + b + " (a gusset makes its joint, and the tubes beside it, stronger).");
+    const bs = (x) => (x.boosted || []).join(" and ") || "none";
+    if (bs(r) !== bs(kr)) out.push("A-pillar tube gusseted to the car's own A-pillar: " + bs(r) + " for " + a + ", " + bs(kr) + " for " + b + ".");
+    const lab = (x, c) => new Set((x.hinges || []).map((f) => (c && c.labels && c.labels[f]) || loadTestBarLabel(f)));
+    const ha = lab(r, ca), hb = lab(kr, cb);
+    const onlyA = [...ha].filter((x) => !hb.has(x)), onlyB = [...hb].filter((x) => !ha.has(x));
+    if (onlyA.length) out.push("Bends for good only in " + a + ": " + onlyA.join(", ") + ".");
+    if (onlyB.length) out.push("Bends for good only in " + b + ": " + onlyB.join(", ") + ".");
+    // The push, step by step: where it first deforms for good, how fast the force rises at the end.
+    const fa = run && run.curves && run.curves.frames, fb = keptRun && keptRun.curves && keptRun.curves.frames;
+    if (!r.collapsed && !kr.collapsed && fa && fb && fa.length > 2 && fb.length > 2) {
+      const info = (f) => {
+        const first = f.find((x) => x.marks > 0), last = f[f.length - 1], prev = f[Math.max(0, f.length - 4)];
+        return { first: first ? first.R : null, slope: (last.R - prev.R) / Math.max(1e-6, last.s - prev.s) };
+      };
+      const Rat = (f, s) => { for (let i = 1; i < f.length; i++) if (f[i].s >= s) { const p = f[i - 1], q = f[i]; return p.R + (q.R - p.R) * ((s - p.s) / Math.max(1e-6, q.s - p.s)); } return f[f.length - 1].R; };
+      const ia = info(fa), ib = info(fb);
+      const diff = Math.abs(r.deflection - kr.deflection) / Math.max(r.deflection, kr.deflection);
+      if (diff >= 0.08 && ia.first != null && ib.first != null && ia.first < 0.7 * r.force && ib.first < 0.7 * kr.force) {
+        const lo = r.deflection < kr.deflection;
+        const worse = lo ? fb : fa, sLo = lo ? r.deflection : kr.deflection, worseName = lo ? b : a, betterName = lo ? a : b;
+        const held = Rat(worse, sLo), gap = r.force - held;
+        out.push("Both start to bend for good well below this load: " + a + " from about " + loadTestDaN(ia.first) + ", " + b + " from about " + loadTestDaN(ib.first) + ". " +
+          "Past that, the force rises only slowly as they deflect -- about " + Math.round(ia.slope / 10) + " daN per mm for " + a + " and " + Math.round(ib.slope / 10) + " for " + b + " here -- " +
+          "so a small difference in strength makes a big difference in deflection" +
+          (gap > 0 ? ": at " + sLo.toFixed(1) + " mm, " + worseName + " holds about " + loadTestDaN(held) + ", " + Math.round((gap / r.force) * 100) + "% less than " + betterName + "." : "."));
+      }
+    }
+    return out;
+  }
+  function fillLoadTestNotes(run) {
+    const notesEl = document.getElementById("loadTestNotes");
+    if (notesEl) {
+      const a = run && run.assumed;
+      const notes = [];
+      if (a && (a.primary || a.secondary)) notes.push("Tube sizes not entered in " + partName(2) + " are taken as the FIA minimums (" +
+        [a.primary ? "primary 45 × 2.5 mm" : null, a.secondary ? "secondary 38 × 2.5 mm" : null].filter(Boolean).join(", ") + ").");
+      if (a && a.unclassified) notes.push("Tubes not classified yet count as primary for the main hoop, front hoop/laterals and backstays, secondary for the rest.");
+      if (run && run.result && run.result.boosted && run.result.boosted.length) notes.push("The " + run.result.boosted.join(" and ") + " A-pillar tube" + (run.result.boosted.length > 1 ? "s are" : " is") +
+        " gusseted to the car's own A-pillar: counted as tube + car pillar, about 2.5 times as stiff and strong as the tube alone (an estimate: a car's A-pillar is a closed sheet-steel box about as strong as the tube or more).");
+      if (run && run.result && run.result.gussets) notes.push(run.result.gussets + " gusseted joint" + (run.result.gussets > 1 ? "s" : "") + " (the gussets in " + partName(2) + "): there, the joint is as strong as the tube, and the tubes beside it twice as stiff and strong along the gusset, so they bend past its end.");
+      notes.push("How it works: the tubes as drawn, welded where they meet and fixed at the feet. The plate is pushed in step by step and the force it takes read off, the cage's shape following as it goes: a tube end that reaches its plastic moment bends for good there (a hinge), a hinge that turns too far breaks (sooner at a weld), a tube in compression can buckle. When the cage can't reach the test's force, it's pushed on (to 200 mm) to show how it folds. Tube ductility, weld strength and strain hardening are estimates; the 3D model shows the cage's layout, not its exact dimensions; plates are ideal.");
+      notesEl.textContent = notes.join(" ");
+    }
+  }
+
   // Ghost bars / Occupants: filled while on, outlined while off.
   function syncViewerToggles() {
     [["cageViewerGhostToggle", state.showGhostBars], ["cageViewerDriverToggle", state.showDriver]].forEach(([id, on]) => {
@@ -11585,11 +12999,27 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     }).filter(Boolean);
     return parts.length ? parts.join(" / ") : null;
   }
-  function handleCagePartHover(file, frac, clientX, clientY) {
+  // view "compare": the load test's second view (the kept cage).
+  function handleCagePartHover(file, frac, clientX, clientY, view) {
+    if (view === "compare") {
+      if (!loadTestCompareEl) return;
+      let tip = loadTestCompareEl.querySelector(".cage-viewer-tooltip");
+      if (!tip) { tip = el("div", { class: "cage-viewer-tooltip", hidden: true }); loadTestCompareEl.appendChild(tip); }
+      const label = file && loadTestKept ? (loadTestKept.labels || {})[file] || file.replace(/\.stl$/i, "") : null;
+      if (!label) { tip.hidden = true; return; }
+      const rect = loadTestCompareEl.getBoundingClientRect();
+      tip.textContent = label;
+      tip.style.left = (clientX - rect.left) + "px";
+      tip.style.top = (clientY - rect.top) + "px";
+      tip.hidden = false;
+      return;
+    }
     const tooltip = document.getElementById("cageViewerTooltip");
     if (!tooltip) return;
     let label = null;
-    if (file && state.damageSelectMode) {
+    if (file && state.activeTab === LOAD_TEST_PHASE) {
+      label = (loadTestRun && loadTestRun.cage && loadTestRun.cage.labels && loadTestRun.cage.labels[file]) || loadTestBarLabel(file);
+    } else if (file && state.damageSelectMode) {
       label = damagedPartLabel(file) + (state.damageSelectMode.files.has(file) ? " -- damaged (click to unmark)" : " -- click to mark as damaged");
     } else if (file && state.pictureSelectMode) {
       label = pictureTagHoverLabel(file);
@@ -12298,6 +13728,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     syncSafetyScoreBadge();
     syncPictureModeUi();
     if (window.CageView) {
+      // (Before applyCageModel: leaving the load test lets applyState show the model again.)
+      syncLoadTest();
       applyCageModel();
       window.CageView.onPartClick(handleCagePartClick);
       window.CageView.onPartDoubleClick(handleCagePartDoubleClick);
@@ -12314,6 +13746,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // The library's "Currently editing" snapshot is taken once per opening: whatever closed
     // the library (Start a new rollcage, opening a saved one...), the next opening takes a new one.
     if (!state.libraryOpen) libraryCurrentShot = null;
+    // (An empty Saved tab picked last time isn't where the library opens next: the design templates are.)
+    if (!state.libraryOpen && state.libraryTab === "saved" && !Object.keys(loadAll()).length) state.libraryTab = null;
     // This rebuilds the whole tree from scratch (root.innerHTML = "" below)
     // rather than diffing, which loses the focused element AND the page's
     // scroll position -- e.g. typing into a Part 6 contact field commits on
@@ -12353,6 +13787,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       renderLogPart(root);
     } else if (state.activeTab === SAFETY_PHASE && CFG.safetyScorePart && CFG.safetyScore) {
       renderSafetyScore(root, path, { asPart: true });
+    } else if (state.activeTab === LOAD_TEST_PHASE && LOAD_TEST_ON) {
+      renderLoadTestPart(root);
     } else {
       renderChecklist(root, path);
     }
@@ -12399,6 +13835,11 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     try { tourSeen = localStorage.getItem(APP_TOUR_SEEN_KEY) === "1"; localStorage.setItem(APP_TOUR_SEEN_KEY, "1"); } catch (e) { /* storage blocked -- skip */ }
     // (Not over a start screen that keeps the editor hidden -- CFG.startHidden.)
     if (!tourSeen && !CFG.startHidden) setTimeout(() => { if (!state.tour) startTour("app"); }, 800);
+    // Coming back after an update: what's new, once (a first visit had the tour: nothing new to it).
+    // (Only once there's something to show: Part 9 still in review and not on here, nothing's marked seen.)
+    let whatsNewSeen = true;
+    if (LOAD_TEST_ON) try { whatsNewSeen = localStorage.getItem(CFG.whatsNewKey) === WHATS_NEW.id; localStorage.setItem(CFG.whatsNewKey, WHATS_NEW.id); } catch (e) { /* storage blocked -- skip */ }
+    if (tourSeen && !whatsNewSeen && LOAD_TEST_ON && !CFG.startHidden) setTimeout(() => { if (!state.tour) { state.whatsNewOpen = true; render(); } }, 800);
     if (CFG.startHidden) setWorkspaceShown(false);
     syncWideLayout();
     const tutorialLink = document.getElementById("tutorialVideoLink");
@@ -12432,15 +13873,68 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       });
     }
     // Snapshot: the 3D view as it is now, downloaded as a PNG named after the rollcage.
+    // In the load test, comparing two cages: a choice of the top view (this
+    // cage), the bottom one (the cage compared with) or both, one above the other.
     const snapshotBtn = document.getElementById("cageViewerSnapshot");
     if (snapshotBtn) {
-      snapshotBtn.addEventListener("click", () => {
-        const url = window.CageView && window.CageView.viewImage && window.CageView.viewImage();
-        if (!url) return;
+      const fileName = (s) => s.trim().replace(/[\/:*?"<>|]+/g, "-");
+      const download = (canvas, name) => {
+        if (!canvas) return;
         const a = document.createElement("a");
-        a.href = url;
-        a.download = ((state.vehicle.name || "").trim() || NOUN_CAP).replace(/[\/:*?"<>|]+/g, "-") + " 3D view.png";
+        a.href = canvas.toDataURL("image/png");
+        a.download = fileName(name) + ".png";
         a.click();
+      };
+      // A cage's name on its view, in its color, with a border of that color.
+      const labelled = (canvas, name, color) => {
+        const k = 2, pad = 6 * k, font = 15 * k;
+        const out = document.createElement("canvas");
+        out.width = canvas.width; out.height = canvas.height;
+        const ctx = out.getContext("2d");
+        ctx.drawImage(canvas, 0, 0);
+        ctx.strokeStyle = color; ctx.lineWidth = 3 * k;
+        ctx.strokeRect(1.5 * k, 1.5 * k, out.width - 3 * k, out.height - 3 * k);
+        ctx.font = "600 " + font + "px system-ui, sans-serif";
+        const w = ctx.measureText(name).width;
+        ctx.fillStyle = "rgba(0,0,0,0.55)";
+        ctx.fillRect(pad, pad, w + 2 * pad, font + pad);
+        ctx.fillStyle = color; ctx.textBaseline = "top";
+        ctx.fillText(name, 2 * pad, pad * 1.5);
+        return out;
+      };
+      const both = (top, bottom) => {
+        const h2 = Math.round(bottom.height * (top.width / bottom.width));
+        const out = document.createElement("canvas");
+        out.width = top.width; out.height = top.height + h2;
+        const ctx = out.getContext("2d");
+        ctx.drawImage(top, 0, 0);
+        ctx.drawImage(bottom, 0, top.height, top.width, h2);
+        return out;
+      };
+      const closeMenu = () => { const m = document.getElementById("snapshotMenu"); if (m) m.remove(); document.removeEventListener("mousedown", outside, true); };
+      const outside = (e) => { const m = document.getElementById("snapshotMenu"); if (m && !m.contains(e.target) && e.target !== snapshotBtn) closeMenu(); };
+      snapshotBtn.addEventListener("click", () => {
+        const CV = window.CageView;
+        if (!CV || !CV.viewCanvas) return;
+        const base = (state.vehicle.name || "").trim() || NOUN_CAP;
+        const comparing = state.activeTab === LOAD_TEST_PHASE && loadTestKept && CV.compareCanvas && CV.compareCanvas();
+        if (!comparing) { download(CV.viewCanvas(), base + " 3D view"); return; }
+        if (document.getElementById("snapshotMenu")) { closeMenu(); return; }
+        const css = getComputedStyle(document.documentElement);
+        const curColor = css.getPropertyValue("--cage-current").trim() || "#2563eb", keptColor = css.getPropertyValue("--cage-kept").trim() || "#db2777";
+        const keptName = (loadTestKept.name || "").trim() || "Kept cage";
+        const top = () => labelled(CV.viewCanvas(), base, curColor), bottom = () => labelled(CV.compareCanvas(), keptName, keptColor);
+        const item = (label, fn) => el("button", { class: "btn small secondary", onclick: () => { closeMenu(); fn(); } }, [label]);
+        const menu = el("div", { id: "snapshotMenu", class: "snapshot-menu", role: "menu" }, [
+          item("Top: " + base, () => download(top(), base + " load test")),
+          item("Bottom: " + keptName, () => download(bottom(), keptName + " load test")),
+          item("Both", () => download(both(top(), bottom()), base + " vs " + keptName + " load test")),
+        ]);
+        snapshotBtn.parentNode.appendChild(menu);
+        const b = snapshotBtn.getBoundingClientRect(), p = snapshotBtn.parentNode.getBoundingClientRect();
+        menu.style.left = (b.left - p.left) + "px";
+        menu.style.bottom = (p.bottom - b.top + 4) + "px";
+        document.addEventListener("mousedown", outside, true);
       });
     }
     const driverBtn = document.getElementById("cageViewerDriverToggle");

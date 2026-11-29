@@ -15,6 +15,17 @@ const dir = join(app, "images", "templates", "model-3d");
 
 export default async function (a) {
   await a.go("http://localhost:5003/");
+  // The driver's Chrome keeps its profile: its service worker (sw.js) and
+  // what it cached -- old templates, served from cache when the server was
+  // down. Both cleared, then the page loaded again, from the server.
+  await a.eval(`
+    const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
+    await Promise.all(regs.map((r) => r.unregister()));
+    const keys = window.caches ? await caches.keys() : [];
+    await Promise.all(keys.map((k) => caches.delete(k)));
+    return regs.length + keys.length;
+  `);
+  await a.go("http://localhost:5003/?fresh=" + Date.now());
   // Ignore the current pre-rendered ones, open the library and wait until
   // every template's snapshot is drawn.
   const shots = await a.eval(`
@@ -29,9 +40,20 @@ export default async function (a) {
     const back = document.getElementById('library-dialog') && [...document.querySelectorAll('button')].find((b) => /^(Back to editing|Close)$/.test(b.textContent.trim()));
     if (back) { back.click(); await wait(500); }
     [...document.querySelectorAll('button')].find((b) => /^Rollcage library$/.test(b.textContent.trim())).click();
-    for (let i = 0; i < 300 && document.querySelector('[data-template-thumb]'); i++) await wait(200);
-    if (document.querySelector('[data-template-thumb]')) throw new Error('snapshots not drawn');
-    return [...document.querySelectorAll('img[data-template-id]')].map((i) => ({ id: i.dataset.templateId, key: i.dataset.thumbKey, src: i.src }));
+    // Each of the library's template tabs in turn (only the open one's
+    // cards are drawn).
+    const out = [];
+    for (const tab of ['design', 'cttc', 'kit', 'sample']) {
+      await wait(300);
+      const b = document.querySelector('.library-tab-' + tab);
+      if (!b) continue;
+      b.click();
+      await wait(300);
+      for (let i = 0; i < 300 && document.querySelector('[data-template-thumb]'); i++) await wait(200);
+      if (document.querySelector('[data-template-thumb]')) throw new Error('snapshots not drawn');
+      out.push(...[...document.querySelectorAll('img[data-template-id]')].map((i) => ({ id: i.dataset.templateId, key: i.dataset.thumbKey, src: i.src })));
+    }
+    return out;
   `);
   const notDrawn = shots.filter((s) => !/^data:image\/jpeg;base64,/.test(s.src));
   if (notDrawn.length) throw new Error("not drawn: " + notDrawn.map((s) => s.id).join(", "));

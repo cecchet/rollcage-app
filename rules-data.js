@@ -173,6 +173,9 @@
   // "253-7" only for the X, not a single diagonal) via a getter, so every
   // place that reads elm.name/elm.description gets the right wording.
   let answerSource = () => ({ value: "" });
+  // And its vehicle (RULES_DATA.useVehicle): the class picked (orgClass)
+  // decides which of a body's rules apply (CTTC: roll cage A or B).
+  let vehicleSource = () => ({});
   const answerOf = (id) => answerSource(id) || { value: "" };
   function isMainHoopX() { return /^253-7-/.test(answerOf("main_hoop_diagonals").value); }
   function isRoof12() { return /^253-12-/.test(answerOf("roof_bars").value); }
@@ -3987,6 +3990,328 @@
     };
   }
 
+  // ---- SCCNH Climb to the Clouds 2027: Annex A roll cages ----
+  // The FIA base checklist judged by the Annex. The class picker
+  // (vehicle.orgClass) picks the cage the class uses: roll cage A (an FIA
+  // 253 rally style cage, A.2), roll cage B (a lighter cage, A.3), or an
+  // FIA homologated cage run as designed (Open Lite, Rally). The design
+  // items take its rules through byDate (ctx from contextFor); rules
+  // across items are Part 7 checks.
+  const CTTC_ORG = "sccnh-climb-to-the-clouds";
+  const CTTC_REF = "CTTC 2027 Annex A";
+  const CTTC_CLASSES = [
+    { id: "A", label: "Roll cage A -- Unlimited, Time Attack, Electric (accepted in every class)" },
+    { id: "B", label: "Roll cage B -- Open, Production, Vintage Exhibition" },
+    { id: "fia", label: "FIA homologated cage, run as designed -- Open Lite, Rally" },
+  ];
+  const cttcCage = () => { const c = (vehicleSource() || {}).orgClass; return c === "B" || c === "fia" ? c : "A"; };
+  const CTTC_CAGE_NAME = { A: "Roll cage A", B: "Roll cage B", fia: "An FIA homologated cage" };
+  function cttcWeightLbs(getAnswer) {
+    const v = getAnswer("vehicle_weight").value;
+    const n = v && typeof v === "object" ? parseFloat(v.value) : NaN;
+    if (!n || isNaN(n)) return null;
+    return v.unit === "lb" ? n : n * 2.20462;
+  }
+  // A.1.7.2's minimum tube sizes by the car's weight: DOM, Docol R8 and
+  // sizes for either.
+  const inch = (d, t) => ({ minDiameterIn: d, minThicknessIn: t });
+  const CTTC_TUBING_TIERS = [
+    { fits: (w) => w < 1200, label: "under 1200 lbs",
+      primary: { any: [inch(1.25, 0.095)] }, secondary: { any: [inch(1.25, 0.09)] } },
+    { fits: (w) => w <= 2500, label: "1200 to 2500 lbs",
+      primary: { any: [inch(1.5, 0.095), inch(1.25, 0.12)] }, secondary: { any: [inch(1.25, 0.095), inch(1.375, 0.08)] } },
+    { fits: (w) => w <= 4000, label: "over 2500 to 4000 lbs",
+      primary: { dom: [inch(1.75, 0.095)], docol: [inch(1.75, 0.083)], any: [inch(2.0, 0.083), inch(mm(45), mm(2.5)), inch(mm(50), mm(2.0))] },
+      secondary: { dom: [inch(1.5, 0.095)], docol: [inch(1.5, 0.083)], any: [inch(1.6, 0.083), inch(mm(38), mm(2.5)), inch(mm(40), mm(2.0))] } },
+    { fits: () => true, label: "over 4000 lbs",
+      primary: { dom: [inch(1.75, 0.12)], docol: [inch(1.75, 0.095)] }, secondary: { dom: [inch(1.5, 0.12)], docol: [inch(1.5, 0.095)] } },
+  ];
+  // No weight yet: the 2501 to 4000 lbs sizes (a Part 7 check asks for it).
+  function cttcTubingTier(getAnswer) {
+    const w = cttcWeightLbs(getAnswer);
+    return w == null ? CTTC_TUBING_TIERS[2] : CTTC_TUBING_TIERS.find((t) => t.fits(w));
+  }
+  function cttcTubingReq(kind, getAnswer) {
+    if (cttcCage() === "fia") return kind === "primary" ? FIA_PRIMARY_REQ : FIA_SECONDARY_REQ;
+    const s = cttcTubingTier(getAnswer)[kind];
+    const combos = (m) => (s[m] || []).concat(s.any || []);
+    return [
+      { material: "cds_dom", label: "DOM (min 350 N/mm2)", combos: combos("dom") },
+      { material: "docol_r8", label: "Docol R8", combos: combos("docol") },
+      { material: "cds", label: "Cold drawn seamless (the rule asks for DOM or Docol R8)", manualOnly: true },
+      { material: "t45", label: "T45 (the rule asks for DOM or Docol R8)", manualOnly: true },
+      { material: "chromoly_4130", label: "4130 chromoly (the rule asks for DOM or Docol R8)", manualOnly: true },
+    ];
+  }
+  const cttcSolo = (g) => g("vehicle_codriver").value === "no";
+  const cttcTwo = (g) => g("vehicle_codriver").value === "yes";
+  const CTTC_DOOR_9 = ["253-9-intersection-1", "253-9-intersection-2", "253-9-bent", "253-9-bent-2"];
+  const CTTC_DOOR_WITH_SILL = ["253-10", "253-11", "253-8", "nascar"];
+  const CTTC_DOOR_NAME = { "253-9-intersection-1": "253-9 X", "253-9-intersection-2": "253-9 X", "253-9-bent": "253-9 (2 bars, 1 bend)", "253-9-bent-2": "253-9 (2 bars, 2 bends)", "253-10": "253-10", "253-11": "253-11", "253-8": "253-8", nascar: "NASCAR door bars" };
+  const isX = (v, prefix) => v === prefix + "-1" || v === prefix + "-2";
+  const pass = (note) => ({ status: "pass", note });
+  const fail = (note) => ({ status: "fail", note });
+  const warn = (note) => ({ status: "warn", note });
+  // Cage A's roof and backstay bars come as a pair (A.2.4): 253-14 + 253-22
+  // or 253-12 + 253-21; with a single occupant, also one roof bar and one
+  // backstay diagonal from the driver's side.
+  function cttcARoofBackstay(g) {
+    const roof = g("roof_bars").value, back = g("backstay_diagonals").value, drv = driverSide(g);
+    if (!roof || !back) return null;
+    if (roof === "253-14" && back === "253-22") return pass("Option 1: 253-14 roof bars with 253-22 backstay diagonals (" + CTTC_REF + ".2.4).");
+    if (isX(roof, "253-12") && isX(back, "253-21")) return pass("Option 2: 253-12 roof bars with 253-21 backstay diagonals (" + CTTC_REF + ".2.4).");
+    const singleRoof = roof === "single-front-left" || roof === "single-front-right";
+    const singleBack = back === "253-20" || back === "253-20-right";
+    if (singleRoof || singleBack) {
+      if (singleRoof && singleBack) {
+        if (cttcTwo(g)) return fail("A single roof bar with a single backstay diagonal is only for a car with a single occupant: with 2, option 1 (253-14 + 253-22) or 2 (253-12 + 253-21) (" + CTTC_REF + ".2.4).");
+        if (!cttcSolo(g) || !drv) return warn("A single roof bar with a single backstay diagonal: only with a single occupant, both from the driver's side -- answer the occupants and the drive side in Part 1 (" + CTTC_REF + ".2.4).");
+        const roofOk = roof === "single-front-" + drv, backOk = back === (drv === "left" ? "253-20" : "253-20-right");
+        if (roofOk && backOk) return pass("Single occupant: one roof bar and one backstay diagonal, both from the driver's side (" + CTTC_REF + ".2.4).");
+        return fail("With a single occupant, the roof bar starts at the front corner on the driver's side and the backstay diagonal at the top of the main rollbar on the driver's side (" + drv + ") (" + CTTC_REF + ".2.4).");
+      }
+      return fail("A single roof bar goes with a single backstay diagonal (single occupant only); otherwise option 1 (253-14 + 253-22) or 2 (253-12 + 253-21) (" + CTTC_REF + ".2.4).");
+    }
+    return fail("Roll cage A's roof and backstay bars come as a pair: 253-14 with 253-22, or 253-12 with 253-21 -- not a mix (" + CTTC_REF + ".2.4).");
+  }
+  function cttcDoorBar(side) {
+    return (v, ctx, g) => {
+      const cage = cttcCage();
+      if (cage === "fia") return pass("An FIA homologated cage is run as designed: it must match its homologation papers (" + CTTC_REF + ".1.2).");
+      const ref = CTTC_REF + (cage === "A" ? ".2.5" : ".3.6");
+      if (v === "none" || v === "single-bar") return fail("Each side needs one of the accepted door bar designs: 253-9, or 253-10, 253-11, 253-8 or NASCAR door bars with a sill bar (" + ref + ").");
+      const sill = (g("door_bars_" + side).extra || {}).sill_bar;
+      if (CTTC_DOOR_WITH_SILL.includes(v)) {
+        if (sill === "no") return fail(CTTC_DOOR_NAME[v] + " door bars need a sill bar (" + ref + "): only the 253-9 designs are accepted without one.");
+        if (sill !== "yes") return warn(CTTC_DOOR_NAME[v] + " door bars are accepted with a sill bar -- say whether there's one (" + ref + ").");
+      }
+      if (!CTTC_DOOR_9.includes(v) && !CTTC_DOOR_WITH_SILL.includes(v)) return null;
+      // Cage A with 2 occupants: the same design on both sides.
+      const other = g("door_bars_" + (side === "left" ? "right" : "left")).value;
+      if (cage === "A" && !cttcSolo(g) && other && CTTC_DOOR_NAME[other] && CTTC_DOOR_NAME[other] !== CTTC_DOOR_NAME[v]) {
+        return cttcTwo(g) ? fail("With 2 occupants, roll cage A has the same door bar design on both sides (" + ref + ").")
+          : warn("With 2 occupants, roll cage A has the same door bar design on both sides; with the driver only, they may differ -- answer the occupants in Part 1 (" + ref + ").");
+      }
+      return pass(CTTC_DOOR_NAME[v] + (CTTC_DOOR_WITH_SILL.includes(v) ? " with a sill bar" : "") + ": accepted for " + CTTC_CAGE_NAME[cage].toLowerCase() + " (" + ref + ").");
+    };
+  }
+  const CTTC_RULE_HOOKS = {
+    homologation_route: (v) => {
+      const cage = cttcCage();
+      if (cage === "fia") return v === "homologated"
+        ? pass("Run as designed, with complete documentation (" + CTTC_REF + ".1.2). Still no bolt-together joints and no aluminium (A.1.4, A.1.5).")
+        : fail("A home-built cage isn't an FIA homologated cage: pick roll cage A (or B where the class allows it) as the class.");
+      return v === "homologated"
+        ? pass("An FIA homologated cage counts as " + CTTC_CAGE_NAME[cage].toLowerCase() + " with 253-15 on both sides and the tube sizes (" + CTTC_REF + ".1.3), and its documentation (A.1.2).")
+        : pass("A home-built cage, checked against " + CTTC_CAGE_NAME[cage].toLowerCase() + " (" + CTTC_REF + (cage === "A" ? ".2" : ".3") + ").");
+    },
+    main_structure_layout: (v) => {
+      const cage = cttcCage();
+      if (cage === "B" && v === "253-2") return fail("Roll cage B's base structure is 253-1 or 253-3: the 253-2 layout (two lateral rollbars) is only accepted for roll cage A (" + CTTC_REF + ".3.2).");
+      if (v === "half-rollcage") return fail("A half rollcage (a main rollbar and backstays with nothing in front) is not accepted (" + CTTC_REF + ".2.2).");
+      return null;
+    },
+    main_hoop_diagonals: (v, ctx, g) => {
+      const cage = cttcCage();
+      if (cage === "fia") return pass("Run as designed (" + CTTC_REF + ".1.2).");
+      if (isX(v, "253-7")) return pass("The 253-7 main rollbar X (" + CTTC_REF + (cage === "A" ? ".2.3.1" : ".3.3") + ").");
+      if (cage === "A") return fail("Roll cage A requires the 253-7 main rollbar X (" + CTTC_REF + ".2.3.1).");
+      if (v === "diag-left" || v === "diag-right") {
+        const drv = driverSide(g);
+        if (!drv) return warn("One diagonal: its top on the driver's side -- answer the drive side in Part 1 (" + CTTC_REF + ".3.3).");
+        return v === "diag-" + drv ? pass("One diagonal, its top on the driver's side (" + CTTC_REF + ".3.3).")
+          : fail("A single main rollbar diagonal has its top on the driver's side (" + drv + ") (" + CTTC_REF + ".3.3).");
+      }
+      return fail("Roll cage B's main rollbar has a 253-7 X, or one diagonal with its top on the driver's side (" + CTTC_REF + ".3.3).");
+    },
+    backstay_diagonals: (v, ctx, g) => {
+      const cage = cttcCage();
+      if (cage === "fia") return pass("Run as designed (" + CTTC_REF + ".1.2).");
+      if (cage === "A") return cttcARoofBackstay(g);
+      const main = g("main_hoop_diagonals").value;
+      if (isX(main, "253-7")) return pass("With a 253-7 X in the main rollbar, no backstay diagonal is required (" + CTTC_REF + ".3.4).");
+      if (isX(v, "253-21")) return pass("A 253-21 X (" + CTTC_REF + ".3.4).");
+      if (v === "253-20" || v === "253-20-right") {
+        const drv = driverSide(g);
+        if (!drv) return warn("One backstay diagonal, its top on the passenger's side -- answer the drive side in Part 1 (" + CTTC_REF + ".3.4).");
+        return v === (drv === "left" ? "253-20-right" : "253-20") ? pass("One diagonal opposing the main rollbar diagonal: its top on the passenger's side (" + CTTC_REF + ".3.4).")
+          : fail("The single backstay diagonal starts at the top corner on the passenger's side, opposite the main rollbar diagonal, and runs down to the rear foot on the driver's side (" + CTTC_REF + ".3.4).");
+      }
+      if (v === "253-22") return warn("253-22 isn't one of roll cage B's backstay designs with a single main rollbar diagonal (a 253-21 X, or one diagonal opposing it) -- ask the Chief of Tech (" + CTTC_REF + ".3.4).");
+      return fail("With a single main rollbar diagonal, the backstays need a 253-21 X or one diagonal opposing it (" + CTTC_REF + ".3.4).");
+    },
+    roof_bars: (v, ctx, g) => {
+      const cage = cttcCage();
+      if (cage === "fia") return pass("Run as designed (" + CTTC_REF + ".1.2).");
+      if (cage === "A") return cttcARoofBackstay(g);
+      if (isX(v, "253-12")) return pass("Option 1: a 253-12 roof X (" + CTTC_REF + ".3.5).");
+      if (v === "single-front-left" || v === "single-front-right") {
+        const drv = driverSide(g);
+        if (!drv) return warn("One roof bar from the front corner on the driver's side -- answer the drive side in Part 1 (" + CTTC_REF + ".3.5).");
+        return v === "single-front-" + drv ? pass("Option 2: one roof bar from the front corner on the driver's side, with gussets in the other two corners (see Part 7) (" + CTTC_REF + ".3.5).")
+          : fail("A single roof bar starts at the front corner on the driver's side (" + drv + ") (" + CTTC_REF + ".3.5).");
+      }
+      if (v === "none") return pass("Option 3: no roof bars, with a gusset in each of the four top corners (see Part 7) (" + CTTC_REF + ".3.5).");
+      return warn("Not one of roll cage B's roof designs (a 253-12 X, one roof bar with 2 corner gussets, or 4 corner gussets) -- ask the Chief of Tech (" + CTTC_REF + ".3.5).");
+    },
+    door_bars_left: cttcDoorBar("left"),
+    door_bars_right: cttcDoorBar("right"),
+    a_pillar_reinforcement: (v) => {
+      const cage = cttcCage();
+      if (cage === "B") return v === "none" ? pass("Not required for roll cage B (" + CTTC_REF + ".3).") : null;
+      if (v === "none") return cage === "fia"
+        ? warn("FIA designs need proper A-pillar support on both sides (253-15) to count as roll cage A (" + CTTC_REF + ".1.3) -- check the class accepts it without.")
+        : fail("Roll cage A requires the 253-15 windscreen pillar reinforcement on both sides (" + CTTC_REF + ".2.3.2).");
+      return null;
+    },
+  };
+  // Gussets: roll cage A requires those on 253-7, 253-9, 253-12 and 253-15;
+  // roll cage B only the 253-9 ones; 253-21's are recommended, never
+  // required (A.5) -- the rest become optional rows.
+  function cttcGussetOptional(rowId) {
+    if (/^backstay_diag_/.test(rowId)) return true;
+    if (cttcCage() !== "B") return false;
+    return /^(main_hoop_diag_|roof_(left|right|front|rear)$|a_pillar_side_|a_pillar_2pc_)/.test(rowId);
+  }
+  // Primary tubing (A.1.7.1): the main structure, and on each side at
+  // least one door bar or the sill bar (a 253-9 X's continuous bar).
+  const CTTC_PRIMARY_ROWS = ["main_rollbar", "front_laterals_left", "front_laterals_right", "transverse_member", "backstays_left", "backstays_right"];
+  function cttcTubeRowFail(g, rowId) {
+    if (cttcCage() === "fia") return null;
+    const spec = (r) => g("tubing_bar_classification__" + r + "__spec").value;
+    if (CTTC_PRIMARY_ROWS.includes(rowId)) return spec(rowId) === "secondary" ? "CTTC: the main rollbar, front/lateral rollbars, transverse members and backstays use primary tubing (" + CTTC_REF + ".1.7.1)." : null;
+    const m = /^(?:d9x|d9bent|d10|d11|d8|nascar|singlebar|sill_bar)_(left|right)/.exec(rowId);
+    if (!m) return null;
+    const side = m[1];
+    const rows = doorContinuousTubeRows(g("door_bars_" + side).value, side)
+      .concat((g("door_bars_" + side).extra || {}).sill_bar === "yes" ? ["sill_bar_" + side] : []);
+    if (!rows.includes(rowId)) return null;
+    const specs = rows.map(spec);
+    if (specs.some((v) => !v) || specs.includes("primary")) return null;
+    return "CTTC: on each side, at least one door bar or the sill bar uses primary tubing -- in a 253-9 X the continuous bar, unless the sill bar is primary (" + CTTC_REF + ".1.7.1).";
+  }
+  // Part 7's checks across items.
+  const CTTC_CHECKS = [
+    { id: "cttc_weight", run: (g) => {
+      if (cttcCage() === "fia") return null;
+      const w = cttcWeightLbs(g), name = "Tube sizes for the car's weight", reference = CTTC_REF + ".1.7.2";
+      if (w == null) return { name, reference, status: "warn", message: "No car weight in Part 1 yet: the tubes are sized for 2501 to 4000 lbs. Enter it to size them for the car.", jumpTo: "vehicle_weight" };
+      return { name, reference, status: "pass", message: "Sized for " + Math.round(w) + " lbs (" + cttcTubingTier(g).label + ")." };
+    } },
+    { id: "cttc_roof_gussets", run: (g) => {
+      if (cttcCage() !== "B") return null;
+      const roof = g("roof_bars").value;
+      const need = roof === "none" ? ["front_left", "front_right", "rear_left", "rear_right"]
+        : roof === "single-front-left" ? ["front_right", "rear_left"] : roof === "single-front-right" ? ["front_left", "rear_right"] : null;
+      if (!need) return null;
+      const name = "Roof corner gussets", reference = CTTC_REF + ".3.5";
+      const label = (c) => c.replace("_", " ");
+      const ans = need.map((c) => g("roof_corner_gussets__" + c + "__present").value);
+      const missing = need.filter((c, i) => ans[i] === "no"), open = need.filter((c, i) => ans[i] !== "yes" && ans[i] !== "no");
+      const which = roof === "none" ? "No roof bars: a gusset in each of the four top corners" : "One roof bar: gussets in the two top corners it doesn't reach (" + need.map(label).join(", ") + ")";
+      if (missing.length) return { name, reference, status: "fail", message: which + " -- missing " + missing.map(label).join(", ") + ".", jumpTo: "roof_corner_gussets" };
+      if (open.length) return { name, reference, status: "warn", message: which + " -- still to answer: " + open.map(label).join(", ") + ".", jumpTo: "roof_corner_gussets" };
+      return { name, reference, status: "pass", message: which + "." };
+    } },
+    { id: "cttc_bolt_in_plates", run: (g) => {
+      const rows = ["front_left", "front_right", "main_hoop_left", "main_hoop_right", "backstay_left", "backstay_right"];
+      if (!rows.some((r) => g("mounting_feet_design__" + r + "__mount_type").value === "bolted")) return null;
+      const name = "Bolt-in footplates", reference = CTTC_REF + ".1.9";
+      const t = (g("mounting_feet_material").value || {}).thickness;
+      const v = t && parseFloat(t.val), inches = v && !isNaN(v) ? (t.unit === "mm" ? v / 25.4 : v) : null;
+      const rest = "5\" square, held by at least three 3/8\" grade 5 bolts, with a backing plate under the floor larger than the top plate.";
+      if (inches == null) return { name, reference, status: "warn", message: "Bolted feet: the footplates must be at least 3/16\" thick steel -- enter their thickness in Part 3. Also " + rest, jumpTo: "mounting_feet_material" };
+      if (inches < 0.1875 - 1e-3) return { name, reference, status: "fail", message: "Bolted feet need footplates at least 3/16\" (4.8 mm) thick: these are " + +inches.toFixed(3) + "\". Also " + rest, jumpTo: "mounting_feet_material" };
+      return { name, reference, status: "pass", message: "Footplates at least 3/16\" thick. Also check: " + rest };
+    } },
+  ];
+  // Attested items of the Annex's general rules.
+  const CTTC_EXTRA_ELEMENTS = [
+    {
+      after: "main_structure_construction",
+      element: {
+        id: "cttc_welded_steel",
+        name: "Fully welded steel cage",
+        category: "Cage Design",
+        hideNotes: true,
+        requirement: "required",
+        reference: CTTC_REF + ".1.4, A.1.5, A.1.8",
+        description: "The cage is fully welded, with no bolt-together joints, and it isn't aluminium -- even if FIA homologated. (It may be bolted in: see the mounting feet.)",
+        evaluationType: "boolean",
+        yesNoLabels: ["Compliant", "Not compliant"],
+        visuallyVerifiable: true,
+        hardFail: true,
+        hardFailMessage: "Bolt-together joints or an aluminium cage are not allowed, even if FIA homologated.",
+      },
+    },
+    {
+      after: "cttc_welded_steel",
+      element: {
+        id: "cttc_padding",
+        name: "Roll cage padding",
+        category: "Cage Design",
+        hideNotes: true,
+        requirement: "required",
+        reference: CTTC_REF + ".1.10",
+        description: "SFI 45.1 or FIA 8857-2001 Type A high density padding on all tubing forward of and including the main rollbar in the roofline, and on any other tubing the helmet may touch when seated.",
+        evaluationType: "boolean",
+        yesNoLabels: ["Compliant", "Not compliant"],
+        visuallyVerifiable: true,
+        hardFail: false,
+      },
+    },
+  ];
+  const CTTC_RULES = {
+    org: "SCCNH",
+    orgFullName: "SCCNH -- Climb to the Clouds (Mount Washington Hillclimb)",
+    disciplineGroup: "Hillclimb",
+    datedRules: true,
+    contextFor: () => {
+      const cage = cttcCage();
+      return { edition: "cttc", year: 9999, note: cage === "fia"
+        ? "An FIA homologated cage, run as designed: checked against its homologation papers at tech, with complete documentation (" + CTTC_REF + ".1.2)."
+        : CTTC_CAGE_NAME[cage] + ": checked against " + CTTC_REF + (cage === "A" ? ".2 (an FIA Article 253 rally style cage)." : ".3 (a lighter cage).") };
+    },
+    classes: CTTC_CLASSES,
+    sourceDocuments: [{ title: "2027 Climb to the Clouds Competition Classes & Safety Rules", relevantSections: "Annex A: Roll cages" }],
+    paths: {
+      new_construction: {
+        label: "New Construction",
+        reference: CTTC_REF,
+        note: "Climb to the Clouds accepts roll cage A (an FIA style rally cage), roll cage B (a lighter cage) and, in some classes, an FIA homologated cage run as designed: the class picked says which.",
+        elements: insertElements(patchElements(FIA_253_DOCUMENT_BASE, {
+          homologation_route: { reference: CTTC_REF + ".1.1-A.1.3" },
+          main_structure_layout: { reference: CTTC_REF + ".2.2, A.3.2" },
+          main_hoop_diagonals: { reference: CTTC_REF + ".2.3.1, A.3.3", optionOverrides: { "diag-left": { outcome: "pass" }, "diag-right": { outcome: "pass" } } },
+          backstay_diagonals: { reference: CTTC_REF + ".2.4, A.3.4" },
+          roof_bars: { reference: CTTC_REF + ".2.4, A.3.5" },
+          door_bars_left: { reference: CTTC_REF + ".2.5, A.3.6" },
+          door_bars_right: { reference: CTTC_REF + ".2.5, A.3.6" },
+          a_pillar_reinforcement: { reference: CTTC_REF + ".2.3.2" },
+          primary_tubing: {
+            reference: CTTC_REF + ".1.6-A.1.7",
+            description: "Main rollbar, front/lateral rollbars, transverse members, backstays and, on each side, one door bar or the sill bar. DOM or Docol R8 (min 350 N/mm2), sized by the car's weight: 1.75\" x 0.095\" DOM (1.75\" x 0.083\" Docol R8) from 2501 to 4000 lbs.",
+            requirements: cttcTubingReq("primary", () => ({ value: "" })),
+            requirementsFor: (g) => cttcTubingReq("primary", g),
+          },
+          secondary_tubing: {
+            reference: CTTC_REF + ".1.6-A.1.7",
+            description: "Diagonals, 253-15, roof bars, the other door bars and the optional bars. DOM or Docol R8 (min 350 N/mm2), sized by the car's weight: 1.5\" x 0.095\" DOM (1.5\" x 0.083\" Docol R8) from 2501 to 4000 lbs.",
+            requirements: cttcTubingReq("secondary", () => ({ value: "" })),
+            requirementsFor: (g) => cttcTubingReq("secondary", g),
+          },
+          tubing_bar_classification: { reference: CTTC_REF + ".1.7.1", rowFail: cttcTubeRowFail },
+          gusset_design: {
+            reference: CTTC_REF + ".5",
+            rows: (g) => gussetJunctionRows(g).map((r) => (cttcGussetOptional(r.id) ? Object.assign({}, r, { optional: true }) : r)),
+          },
+        }).concat(FIA_253_COMMON_TAIL), CTTC_EXTRA_ELEMENTS)
+          .map((el) => (CTTC_RULE_HOOKS[el.id] ? Object.assign({}, el, { byDate: CTTC_RULE_HOOKS[el.id] }) : el)),
+        checks: CTTC_CHECKS,
+      },
+    },
+  };
+
   const NONE_RULES = {
     org: "None",
     orgFullName: "None (sanctioning body agnostic)",
@@ -4188,6 +4513,9 @@
       paths: { new_construction: { label: "New Construction", elements: AGNOSTIC_ELEMENTS } },
     };
   });
+  // SCCNH's Climb to the Clouds: its own full checklist (the 2027 Annex A)
+  // in place of PassTech's rollover protection rule.
+  window.RULES_DATA[CTTC_ORG] = CTTC_RULES;
   // Grandfathered (existing logbook) items answered by the design checklist
   // itself (Parts 2-5): derive(getAnswer, helpers) returns { value, from }
   // -- the item's answer and the design items it was read from -- or null
@@ -4408,4 +4736,5 @@
   // Not an org -- kept out of RULES_DATA's own keys, which the app lists
   // the sanctioning bodies from.
   Object.defineProperty(window.RULES_DATA, "useAnswers", { value: (fn) => { answerSource = fn; }, enumerable: false });
+  Object.defineProperty(window.RULES_DATA, "useVehicle", { value: (fn) => { vehicleSource = fn; }, enumerable: false });
 })();
