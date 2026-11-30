@@ -138,6 +138,10 @@ body.wide-layout .workspace-side {
 .workspace-side-viewer { flex: 0 0 auto; }
 .workspace-side-part { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; border-radius: var(--radius); }
 body.wide-layout .cage-viewer-container { height: min(48vh, 600px); }
+/* Part 9 comparing two cages: the window's height shared by both views (the
+   kept cage's view, below, takes this one's proportions -- cage_view.js
+   renderCompare), so neither needs scrolling to. */
+body.wide-layout.load-test-comparing .cage-viewer-container { height: max(200px, calc((100vh - 310px) / 2)); }
 
 .cage-viewer-row {
   position: sticky;
@@ -243,7 +247,9 @@ body.wide-layout .cage-viewer-container { height: min(48vh, 600px); }
 .load-test-result-box.cage-kept { border: 2px solid var(--cage-kept); }
 .load-test-result-box.cage-current > .load-test-cage-name { color: var(--cage-current); }
 .load-test-result-box.cage-kept > .load-test-cage-name { color: var(--cage-kept); }
-.cage-viewer-container.load-test-current { border: 2px solid var(--cage-current); }
+/* (the whole panel the view sits in -- wherever the layout put it -- as the
+   kept cage's box below it) */
+body.load-test-comparing .cage-viewer-panel:has(.cage-viewer-container.load-test-current) { border: 2px solid var(--cage-current); }
 .cage-viewer-container.load-test-current .cage-viewer-load-name { border-color: var(--cage-current); color: var(--cage-current); }
 /* (the whole box, its "Comparing with" header included -- as the current cage's view) */
 .load-test-compare.cage-kept { border: 2px solid var(--cage-kept); }

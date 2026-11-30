@@ -11860,6 +11860,13 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (Comparing: the current cage's color on its view, as on its results.)
     const viewer = document.getElementById("cageViewerContainer");
     if (viewer) viewer.classList.toggle("load-test-current", !!on && !!loadTestKept);
+    // (and, on a wide screen, half the window's height, so the kept cage's
+    // view fits under it -- style.css body.load-test-comparing)
+    const comparing = !!on && !!loadTestKept;
+    if (document.body.classList.contains("load-test-comparing") !== comparing) {
+      document.body.classList.toggle("load-test-comparing", comparing);
+      if (window.CageView && window.CageView.resize) window.CageView.resize();
+    }
     let nameBadge = document.getElementById("cageViewerLoadTestName");
     if (!nameBadge && badges && on) {
       nameBadge = document.createElement("span");
