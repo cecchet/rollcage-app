@@ -11653,6 +11653,115 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     ["main_hoop_left", "Main hoop left"], ["main_hoop_right", "Main hoop right"],
     ["backstay_left", "Rear left"], ["backstay_right", "Rear right"],
   ];
+  // ---- Custom load tests and the test library ----
+  // A custom test: a plate pushed on a point picked on a tube, from a
+  // direction of the user's own -- kept in this browser for every cage
+  // (LOAD_TEST_CUSTOM_KEY: [{ id, name, custom }]), and the library's
+  // selection, which tests run and go in the report (LOAD_TEST_SELECTION_KEY:
+  // { [test id]: false } for the ones unticked -- every test ticked by default).
+  // custom: { file, fileLabel, point (mm, the model's axes), az, el (where the
+  // push comes from: az 0 the front, 90 the left, -90 the right, 180 the rear;
+  // el 90 the top, -90 the bottom), plate, plateW, plateH (mm), forceMode
+  // "weight" (factor x w) or "daN" (daN) }.
+  const LOAD_TEST_CUSTOM_KEY = "rollcage-app-custom-load-tests";
+  const LOAD_TEST_SELECTION_KEY = "rollcage-app-load-test-selection";
+  const LOAD_TEST_PLATES = [["small", "Small", 100, 100], ["medium", "Medium", 250, 250], ["fia", "FIA", 450, 250], ["custom", "Custom size", null, null]];
+  const LOAD_TEST_FROMS = [["front", "The front", 0, 0], ["rear", "The rear", 180, 0], ["left", "The left", 90, 0], ["right", "The right", -90, 0], ["top", "The top", 0, 90], ["bottom", "The bottom", 0, -90]];
+  function loadTestStored(key, def) {
+    try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? def : v; } catch (e) { return def; }
+  }
+  function loadTestStore(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } }
+  function loadTestCustomTests() { const l = loadTestStored(LOAD_TEST_CUSTOM_KEY, []); return Array.isArray(l) ? l : []; }
+  function loadTestDefaultCustom() {
+    return { file: null, fileLabel: "", point: null, az: 0, el: 90, plate: "fia", plateW: 450, plateH: 250, forceMode: "weight", factor: 3.5, daN: 5000 };
+  }
+  function loadTestCustomDims(c) {
+    const p = LOAD_TEST_PLATES.find(([id]) => id === c.plate);
+    return p && p[2] ? [p[2], p[3]] : [c.plateW > 0 ? c.plateW : 450, c.plateH > 0 ? c.plateH : 250];
+  }
+  // The push's direction (model axes: x to the rear, y to the right, z up), from where it comes from.
+  function loadTestCustomDir(c) {
+    const r = Math.PI / 180, az = (c.az || 0) * r, el = (c.el || 0) * r;
+    return [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), -Math.sin(el)].map((x) => Math.round(x * 1e4) / 1e4 || 0);
+  }
+  // stress.js's spec for a custom test (or a spec, normalized: to compare two).
+  function loadTestCustomSpec(c) {
+    const [w, h] = loadTestCustomDims(c);
+    const s = { kind: "custom", id: c.id || null, file: c.file || null, fileLabel: c.fileLabel || "", point: c.point || null,
+      az: c.az || 0, el: c.el || 0, dir: loadTestCustomDir(c), plate: c.plate || "fia", plateW: w, plateH: h, forceMode: c.forceMode === "daN" ? "daN" : "weight" };
+    if (s.forceMode === "daN") s.daN = c.daN > 0 ? c.daN : 5000; else s.factor = c.factor > 0 ? c.factor : 3.5;
+    return s;
+  }
+  // The preset it is exactly, if any (straight up or down: whatever its angle around).
+  function loadTestCustomPreset(c) {
+    const turn = (a) => ((((a || 0) % 360) + 540) % 360) - 180;
+    return LOAD_TEST_FROMS.find(([, , az, el]) => (Math.abs(el) === 90 ? el === c.el : turn(az) === turn(c.az) && el === (c.el || 0)));
+  }
+  // Where it comes from, in words: a preset's name, else its angles.
+  function loadTestCustomFromText(c) {
+    const p = loadTestCustomPreset(c);
+    return p ? "from " + p[1].toLowerCase() : "from " + c.az + "° around (0° the front, 90° the left) and " + c.el + "° up";
+  }
+  // A test's id in the library (and its selection): a custom test's own, else its spec.
+  function loadTestTestId(spec) {
+    if (spec.kind === "custom") return "custom:" + spec.id;
+    const s = Object.assign({}, spec);
+    delete s.force; delete s.toFailure;
+    return JSON.stringify(s);
+  }
+  function loadTestIsSelected(id) { return loadTestStored(LOAD_TEST_SELECTION_KEY, {})[id] !== false; }
+  function loadTestSetSelected(ids, on) {
+    const sel = loadTestStored(LOAD_TEST_SELECTION_KEY, {});
+    ids.forEach((id) => { if (on) delete sel[id]; else sel[id] = false; });
+    loadTestStore(LOAD_TEST_SELECTION_KEY, sel);
+  }
+  // Saves the custom test being edited (as a new one, or over the one it came from).
+  function loadTestSaveCustom(name, asNew) {
+    const lt = state.loadTest, c = lt.custom;
+    if (!c || !c.point) return;
+    const list = loadTestCustomTests();
+    const keep = Object.assign({}, c);
+    delete keep.id;
+    const existing = !asNew && c.id ? list.find((t) => t.id === c.id) : null;
+    if (existing) { existing.name = name; existing.custom = keep; }
+    else { c.id = "ct_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); list.push({ id: c.id, name, custom: keep }); }
+    loadTestStore(LOAD_TEST_CUSTOM_KEY, list);
+    lt.customName = name;
+    // (a new one ticked in the library)
+    loadTestSetSelected(["custom:" + c.id], true);
+    render();
+  }
+  function loadTestDeleteCustom(id) {
+    const list = loadTestCustomTests().filter((t) => t.id !== id);
+    loadTestStore(LOAD_TEST_CUSTOM_KEY, list);
+    const lt = state.loadTest;
+    if (lt && lt.custom && lt.custom.id === id) delete lt.custom.id;
+    render();
+  }
+  // Picking the point: the next click on the 3D model, on a tube.
+  function loadTestStartPick() {
+    if (!window.CageView || !window.CageView.onSurfaceClick) return;
+    state.loadTestPicking = true;
+    const view = document.getElementById("cageViewerContainer");
+    if (view) view.classList.add("load-test-picking");
+    // (the cage drawn as it is, not pushed in: where a click lands is where the tube is)
+    if (window.CageView.stressControl) window.CageView.stressControl("seek", 0);
+    window.CageView.onSurfaceClick((hit) => {
+      if (!hit) return; // (a click beside the cage: still picking)
+      const lt = loadTestState();
+      lt.custom = Object.assign({}, lt.custom || loadTestDefaultCustom(), {
+        file: hit.file, fileLabel: loadTestBarLabel(hit.file), point: hit.point.map((x) => Math.round(x * 10) / 10) });
+      loadTestStopPick();
+      render();
+    });
+    render();
+  }
+  function loadTestStopPick() {
+    state.loadTestPicking = false;
+    const view = document.getElementById("cageViewerContainer");
+    if (view) view.classList.remove("load-test-picking");
+    if (window.CageView && window.CageView.onSurfaceClick) window.CageView.onSurfaceClick(null);
+  }
   const LOAD_TEST_SCALES = [1, 5, 10, 20, 50, 100, 200, 500];
   let loadTestRun = null; // { key, spec, result, curves, assumed, cage: { geo, sections, pillarGusset } }
   let loadTestShown = false;
@@ -11688,6 +11797,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     return !!geo && geo.tubes.some((t) => /^253-25|^Transverse bar/i.test(t.file));
   }
   function loadTestSpecBase(lt) {
+    if (lt.group === "custom") return loadTestCustomSpec(lt.custom || (lt.custom = loadTestDefaultCustom()));
     if (lt.group === "strut") return { kind: "strut", side: lt.side, from: lt.strutFrom || "front" };
     if (lt.group === "main" || lt.group === "front") {
       // (A top corner: the FIA's angled plate, or the same plate straight down, or in from the side.)
@@ -11962,6 +12072,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (The report drawing its own tests on the model: left alone meanwhile.)
     if (loadTestReporting) return;
     if (!LOAD_TEST_ON || state.activeTab !== LOAD_TEST_PHASE || !window.CageStress || !window.CageView || !window.CageView.stressGeometry) {
+      if (state.loadTestPicking) loadTestStopPick();
       syncLoadTestViewer(false);
       if (loadTestShown) { window.CageView.showStress(null); loadTestShown = false; }
       if (window.CageView && window.CageView.showCompare) window.CageView.showCompare(null, null);
@@ -11993,9 +12104,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         loadTestShown = !r.error;
         if (landing && window.CageView.stressControl) window.CageView.stressControl("seek", 1);
         fillLoadTestResults();
-        // (All the simulations shown, for a cage they weren't run on -- a new
-        // one loaded, or its design changed: run again, for this one.)
-        if (lt.mode === "all" && !loadTestAllFresh() && !loadTestAllBusy && !loadTestReporting && loadTestRun && loadTestRun.cage && !r.error) {
+        // (The library's results shown, for a cage they weren't run on -- a new
+        // one loaded, or its design changed: the ticked tests run again, for
+        // this one. Not before they've been run at all: the user ticks them first.)
+        if (lt.mode === "all" && loadTestAll && !state.loadTestLibEdit && !loadTestAllFresh() && !loadTestAllBusy && !loadTestReporting && loadTestRun && loadTestRun.cage && !r.error) {
           loadTestAll = null;
           setTimeout(runAllLoadTests, 0);
         }
@@ -12055,6 +12167,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       case "tree": return "3.5 × " + w + " daN pushed in on the " + side + " side by a tree: an upright bar from the sill bar up to the roof's side rail, where the door bars cross: it strikes the door bars first, then whatever it reaches further in -- the roof rail if the side gives way.";
       case "side_impact": return "3.5 × " + w + " daN pushed in on the " + side + " door bars by a vertical bar where they cross, from the sill bar to the top door bar.";
       case "strut": return "3.5 × " + w + " daN pushing the " + side + " strut tower, where the 253-25 or the transverse dash bars reach it, " + ({ side: "in from the side", top: "down from the top", bottom: "up from the bottom" }[spec.from] || "from the front") + ", the cage's feet and the other strut tower fixed.";
+      case "custom": return (spec.daN > 0 ? spec.daN.toLocaleString("en-US") + " daN" : spec.factor + " × " + w + " daN") + " pushed on the " + (spec.fileLabel || "tube picked") +
+        " at the point picked, " + loadTestCustomFromText(spec) + ", by a " + spec.plateW + " × " + spec.plateH + " mm plate (its long side along the tube): a custom test.";
       case "foot": return "3.5 × " + w + " daN pushing the " + foot + " foot " + (spec.from === "bottom" ? "up from the bottom" : "in " + (spec.from === "side" ? "from the side" : spec.from === "45" ? "at 45°, " + along + " and the side" : along)) + ", the other feet fixed.";
       default: return "";
     }
@@ -12124,7 +12238,19 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // (as its result box shows them) and a picture of the cage at the end of
   // the push, seen from the side the load comes from.
   let loadTestReporting = false;
+  // The library's tests that are ticked: the ones run and in the report.
   function loadTestReportTests(cage) {
+    return loadTestLibraryTests(cage).filter((t) => loadTestIsSelected(t.id));
+  }
+  // Every test in the library: the built-in ones, then the custom ones (each its own load).
+  function loadTestLibraryTests(cage) {
+    const tests = loadTestBuiltinTests(cage);
+    loadTestCustomTests().forEach((ct) => tests.push({ where: "Custom tests", load: ct.name || "Custom test", label: "", custom: ct,
+      spec: Object.assign({ force: 1 }, loadTestCustomSpec(Object.assign({}, ct.custom, { id: ct.id }))) }));
+    tests.forEach((t) => { t.id = loadTestTestId(t.spec); });
+    return tests;
+  }
+  function loadTestBuiltinTests(cage) {
     const tests = [];
     const sides = [["left", "Left"], ["right", "Right"]];
     const add = (where, load, label, spec) => tests.push({ where, load, label, spec: Object.assign({ force: 1 }, spec) });
@@ -12217,6 +12343,12 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // The part's choices (state.loadTest) for a test's spec.
   function loadTestChoicesFor(spec) {
     const k = spec.kind;
+    if (k === "custom") {
+      const custom = Object.assign({}, spec);
+      ["kind", "dir", "force", "toFailure"].forEach((x) => delete custom[x]);
+      if (!custom.id) delete custom.id;
+      return { group: "custom", custom };
+    }
     if (/^(main|front)_corner(_down|_side|_front|_rear)?$/.test(k)) return { group: k.split("_")[0], load: "corner", cornerPush: k.split("_")[2] || "angle", side: spec.side };
     if (/^(main|front)_center(_front|_rear)?$/.test(k)) return { group: k.split("_")[0], load: "center", centerPush: k.split("_")[2] || "down", side: spec.side };
     if (/^(main|front)_(vertical|center|side)$/.test(k) && k !== "main_side") { const [g, l] = k.split("_"); return { group: g, load: l, side: spec.side }; }
@@ -12228,7 +12360,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (k === "dash") return { group: "side_impact", impact: "dash", side: spec.side, dashFrom: spec.from };
     return { group: "foot", foot: spec.foot, from: spec.from };
   }
-  const sameLoadTest = (a, b) => a.kind === b.kind && (a.side || "") === (b.side || "") && (a.foot || "") === (b.foot || "") && (a.from || "") === (b.from || "");
+  const sameLoadTest = (a, b) => (a.kind === "custom" || b.kind === "custom"
+    ? a.kind === b.kind && JSON.stringify(loadTestCustomSpec(a)) === JSON.stringify(loadTestCustomSpec(b))
+    : a.kind === b.kind && (a.side || "") === (b.side || "") && (a.foot || "") === (b.foot || "") && (a.from || "") === (b.from || ""));
   async function runAllLoadTests() {
     const run = loadTestRun;
     if (!run || !run.cage || loadTestAllBusy || loadTestReporting) return;
@@ -12236,6 +12370,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (A cage kept for comparison: each test run on it too, right after.)
     const kept = loadTestKept;
     const tests = loadTestReportTests(cage);
+    if (!tests.length) return;
+    state.loadTestLibEdit = false;
     loadTestNumber(tests, 1);
     loadTestAllBusy = { i: 0, n: tests.length, tests, kept: !!kept };
     render();
@@ -12275,6 +12411,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (Another: only it listed, so its result is in view just below.)
     state.loadTestAllFocus = true;
     Object.assign(lt, loadTestChoicesFor(t.spec), { forceRatio: 1, toFailure: false });
+    if (t.custom) lt.customName = t.custom.name;
     const spec = loadTestSpec(lt);
     loadTestRun = Object.assign({}, loadTestRun, { key: loadTestKey(spec) + "|" + loadTestAll.key, spec: loadTestKey(spec), result: t.r, curves: t.curves });
     // (and the kept cage's, as syncLoadTest keys it)
@@ -12289,14 +12426,55 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     window.CageView.stressControl("play");
   }
   // The results, by "Where" in collapsible sections, each test a line to click.
+  // The test library: every test, by "Where", each with a tick -- the ticked
+  // ones run, and go in the report. Custom tests can be edited or deleted.
+  function loadTestLibraryList() {
+    const cage = loadTestRun && loadTestRun.cage;
+    const tests = loadTestLibraryTests(cage);
+    loadTestNumber(tests, 1);
+    const ticked = tests.filter((t) => loadTestIsSelected(t.id)).length;
+    const groups = [];
+    tests.forEach((t) => { let g = groups.find((x) => x.where === t.where); if (!g) { g = { where: t.where, num: t.whereNum, tests: [] }; groups.push(g); } g.tests.push(t); });
+    if (!groups.some((g) => g.where === "Custom tests")) groups.push({ where: "Custom tests", num: String(groups.length + 1), tests: [] });
+    state.loadTestLibOpen = state.loadTestLibOpen || {};
+    const tick = (ids, on) => { loadTestSetSelected(ids, on); render(); };
+    return el("div", { class: "load-test-all load-test-library" }, [
+      el("p", { class: "load-test-muted" }, [loadTestAll && !loadTestAllFresh() ? "The design or the car weight has changed since the tests were run. " : "",
+        "Tick the tests to run -- the same go in the test report (PDF). The ticks are kept in this browser, for every " + NOUN + "."]),
+      el("div", { class: "load-test-library-bar" }, [
+        el("button", { class: "btn small", disabled: !cage || !ticked, onclick: runAllLoadTests }, ["Run the " + ticked + " ticked test" + (ticked === 1 ? "" : "s")]),
+        el("button", { class: "btn small secondary", onclick: () => tick(tests.map((t) => t.id), true) }, ["Tick all"]),
+        el("button", { class: "btn small secondary", onclick: () => tick(tests.map((t) => t.id), false) }, ["Untick all"]),
+        loadTestAllFresh() ? el("button", { class: "btn small secondary", onclick: () => { state.loadTestLibEdit = false; render(); } }, ["Back to the results"]) : null,
+      ]),
+      ...groups.map((g) => {
+        const on = g.tests.filter((t) => loadTestIsSelected(t.id)).length;
+        const all = g.tests.length && on === g.tests.length;
+        const groupBox = el("input", { type: "checkbox", checked: all, disabled: !g.tests.length, "aria-label": "Tick all the " + g.where + " tests",
+          onclick: (e) => e.stopPropagation(), onchange: (e) => tick(g.tests.map((t) => t.id), e.target.checked) });
+        groupBox.indeterminate = on > 0 && !all;
+        return el("details", { class: "load-test-all-group", open: state.loadTestLibOpen[g.where] === true || (g.where === "Custom tests" && state.loadTestLibOpen[g.where] !== false),
+          ontoggle: (e) => { state.loadTestLibOpen[g.where] = e.target.open; } }, [
+          el("summary", {}, [groupBox, " ", el("strong", {}, [g.num + ". " + g.where]), " ", el("span", { class: "load-test-muted" }, [on + " of " + g.tests.length + " ticked"])]),
+          !g.tests.length ? el("p", { class: "load-test-muted load-test-library-empty" }, ["None yet: in Run 1 simulation, pick Where: Custom, set the test up and save it."]) : null,
+          ...g.tests.map((t) => el("label", { class: "load-test-library-item" }, [
+            el("input", { type: "checkbox", checked: loadTestIsSelected(t.id), onchange: (e) => tick([t.id], e.target.checked) }),
+            el("span", { class: "load-test-all-num" }, [t.num]),
+            el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : "")]),
+            t.custom ? el("span", { class: "load-test-library-actions" }, [
+              el("button", { class: "btn small secondary", title: "Open it in Run 1 simulation to change it",
+                onclick: (e) => { e.preventDefault(); Object.assign(state.loadTest, { mode: "one", group: "custom", custom: Object.assign({}, t.custom.custom, { id: t.custom.id }), customName: t.custom.name }); render(); } }, ["Edit"]),
+              el("button", { class: "btn small secondary", title: "Delete this custom test",
+                onclick: (e) => { e.preventDefault(); if (window.confirm("Delete the custom test \"" + t.load + "\"? This can't be undone.")) loadTestDeleteCustom(t.custom.id); } }, ["Delete"]),
+            ]) : null,
+          ])),
+        ]);
+      }),
+    ]);
+  }
   function loadTestAllPanel() {
     const busy = loadTestAllBusy;
-    if (!busy && !loadTestAllFresh()) {
-      return el("div", { class: "load-test-all" }, [
-        el("p", { class: "load-test-muted" }, [loadTestAll ? "The design or the car weight has changed since the simulations were run." : "Every test at its reference load, on this " + NOUN + "."]),
-        el("button", { class: "btn small", disabled: !loadTestRun || !loadTestRun.cage, onclick: runAllLoadTests }, [loadTestAll ? "Run them again" : "Run all simulations"]),
-      ]);
-    }
+    if (!busy && (!loadTestAllFresh() || state.loadTestLibEdit)) return loadTestLibraryList();
     const cur = loadTestSpecBase(state.loadTest);
     const tests = busy ? busy.tests : loadTestAll.tests;
     const groups = [];
@@ -12314,6 +12492,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     return el("div", { class: "load-test-all" }, [
       busy ? el("p", { class: "load-test-all-running" }, ["Running test " + (busy.i + 1) + " of " + busy.n + (two ? ", on both cages" : "") + "…"])
         : el("p", { class: "load-test-muted" }, [focus ? "Click the test again to list all the tests." : "Click a test to see it on the model and its full result below."]),
+      !busy && !focus ? el("div", { class: "load-test-library-bar" }, [
+        el("button", { class: "btn small secondary", onclick: () => { state.loadTestLibEdit = true; render(); } }, ["Change the ticked tests"]),
+        el("button", { class: "btn small secondary", onclick: runAllLoadTests }, ["Run them again"]),
+      ]) : null,
       busy ? el("div", { class: "load-test-all-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(busy.n), "aria-valuenow": String(busy.i) }, [
         el("span", { style: "width:" + ((busy.i / Math.max(1, busy.n)) * 100).toFixed(1) + "%" }),
       ]) : null,
@@ -12411,6 +12593,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   async function generateLoadTestReport(opts) {
     const run = loadTestRun;
     if (loadTestReporting || !run || !run.cage || !window.jspdf || !window.CageView.stressSnapshot) return;
+    if (!loadTestReportTests(run.cage).length) { window.alert("No test is ticked in the test library: tick the ones to put in the report."); return; }
     loadTestReporting = true;
     loadTestReportCancel = false;
     loadTestReportOverlay("Starting…");
@@ -12429,7 +12612,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         loadTestReportOverlay("Running test " + (i + 1) + " of " + tests.length + ": " + tests[i].where + " -- " + tests[i].load + (tests[i].label ? ", " + tests[i].label : "") + "…");
         const t = tests[i];
         // (The simulations run already, on this cage and weight: their results.)
-        const kept = loadTestAllFresh() && loadTestAll.tests[i] && sameLoadTest(loadTestAll.tests[i].spec, t.spec) ? loadTestAll.tests[i] : null;
+        const kept = loadTestAllFresh() ? loadTestAll.tests.find((x) => x.r && sameLoadTest(x.spec, t.spec)) : null;
         const out = kept ? { result: kept.r, curves: kept.curves } : await loadTestReportCompute(worker, cage, t.spec, weightKg);
         t.r = out.result;
         if (!t.r.error) {
@@ -12659,6 +12842,69 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // The comparison view: below the model on a wide screen, in Part 9's place
   // for the other parts (always, so its buttons are there to pick a cage).
   function loadTestComparesInSide() { return isWideLayout(); }
+  // A custom test's choices (Run 1 simulation, Where: Custom): the point, the
+  // plate, where the push comes from (a preset, then fine-tuned), the force,
+  // and saving it to the test library (this browser, every cage).
+  function loadTestCustomRows(lt, rows) {
+    const c = lt.custom || (lt.custom = loadTestDefaultCustom());
+    const setC = (patch) => { lt.custom = Object.assign({}, lt.custom, patch); render(); };
+    const btn = (label, onclick, on, title) => el("button", { class: "btn small" + (on ? "" : " secondary"), onclick, title: title || null }, [label]);
+    const saved = loadTestCustomTests();
+    if (saved.length) {
+      rows.push(["Saved tests", el("select", { "aria-label": "A saved custom test",
+        onchange: (e) => {
+          const t = saved.find((x) => x.id === e.target.value);
+          if (state.loadTestPicking) loadTestStopPick();
+          lt.custom = t ? Object.assign({}, t.custom, { id: t.id }) : loadTestDefaultCustom();
+          lt.customName = t ? t.name : "";
+          render();
+        } }, [el("option", { value: "" }, ["A new custom test"])].concat(saved.map((t) => el("option", { value: t.id, selected: c.id === t.id }, [t.name || "Custom test"]))))]);
+    }
+    rows.push(["Point", el("div", { class: "load-test-controls" }, state.loadTestPicking
+      ? [el("span", { class: "load-test-pick-hint" }, ["Click the tube to push on, on the 3D model…"]), btn("Cancel", () => { loadTestStopPick(); render(); })]
+      : [el("span", { class: c.point ? "" : "load-test-muted" }, [c.point ? "On the " + (c.fileLabel || loadTestBarLabel(c.file)) : "Not picked yet"]),
+        btn(c.point ? "Pick another point" : "Pick it on the 3D model", loadTestStartPick, !c.point, "Then click the tube to push on, where to push it")])]);
+    const [w, h] = loadTestCustomDims(c);
+    rows.push(["Plate", el("div", { class: "load-test-controls" }, [
+      el("div", { class: "load-test-seg" }, LOAD_TEST_PLATES.map(([id, label, pw, ph]) =>
+        btn(pw ? label + " " + pw + " × " + ph + " mm" : label, () => setC({ plate: id }), (c.plate || "fia") === id))),
+      (c.plate === "custom") ? el("span", { class: "load-test-controls" }, [
+        el("input", { type: "number", min: "20", max: "2000", step: "10", value: String(w), class: "load-test-num", "aria-label": "Plate length along the tube, mm", onchange: (e) => setC({ plateW: Math.max(20, parseFloat(e.target.value) || 450) }) }),
+        " × ",
+        el("input", { type: "number", min: "20", max: "2000", step: "10", value: String(h), class: "load-test-num", "aria-label": "Plate width, mm", onchange: (e) => setC({ plateH: Math.max(20, parseFloat(e.target.value) || 250) }) }),
+        el("span", { class: "load-test-muted" }, [" mm (along the tube × across)"]),
+      ]) : null,
+    ])]);
+    const preset = loadTestCustomPreset(c);
+    rows.push(["From", el("div", { class: "load-test-seg" }, LOAD_TEST_FROMS.map(([id, label, az, el2]) => btn(label, () => setC({ az, el: el2 }), preset && preset[0] === id)))]);
+    // (fine-tuned: around the car, and up or down -- each slider's value beside it)
+    const angle = (label, key, min, max, hint) => {
+      const out = el("span", { class: "load-test-scale-label" }, [(c[key] || 0) + "°"]);
+      return el("span", { class: "load-test-angle" }, [el("span", { class: "load-test-muted" }, [label + " "]),
+        el("input", { type: "range", min: String(min), max: String(max), step: "5", value: String(c[key] || 0), "aria-label": label + " (" + hint + ")", title: hint,
+          oninput: (e) => { out.textContent = e.target.value + "°"; }, onchange: (e) => setC({ [key]: parseFloat(e.target.value) }) }), out]);
+    };
+    rows.push(["Angle", el("div", { class: "load-test-controls" }, [
+      angle("Around", "az", -180, 180, "0° the front, 90° the left, -90° the right, 180° the rear"),
+      angle("Up / down", "el", -90, 90, "90° from the top, 0° level, -90° from the bottom"),
+    ])]);
+    const daN = c.forceMode === "daN";
+    rows.push(["Force set as", el("div", { class: "load-test-controls" }, [
+      el("div", { class: "load-test-seg" }, [btn("A multiple of the car weight", () => setC({ forceMode: "weight" }), !daN), btn("A fixed force", () => setC({ forceMode: "daN" }), daN)]),
+      daN
+        ? el("span", {}, [el("input", { type: "number", min: "10", max: "100000", step: "100", value: String(c.daN > 0 ? c.daN : 5000), class: "load-test-num", "aria-label": "Force, daN", onchange: (e) => setC({ daN: Math.max(10, parseFloat(e.target.value) || 5000) }) }), " daN"])
+        : el("span", {}, [el("input", { type: "number", min: "0.1", max: "20", step: "0.1", value: String(c.factor > 0 ? c.factor : 3.5), class: "load-test-num", "aria-label": "Multiple of w", onchange: (e) => setC({ factor: Math.max(0.1, parseFloat(e.target.value) || 3.5) }) }), " × w"]),
+    ])]);
+    const nameIn = el("input", { type: "text", class: "load-test-name", placeholder: "Custom test " + (saved.length + 1), value: lt.customName || "", "aria-label": "Test name",
+      oninput: (e) => { lt.customName = e.target.value; } });
+    const nameOf = () => (nameIn.value || "").trim() || "Custom test " + (saved.length + (c.id ? 0 : 1));
+    const isSaved = c.id && saved.some((t) => t.id === c.id);
+    rows.push(["Save", el("div", { class: "load-test-controls" }, [nameIn,
+      el("button", { class: "btn small", disabled: !c.point, title: c.point ? "Kept in this browser's test library, for every cage" : "Pick a point first",
+        onclick: () => loadTestSaveCustom(nameOf(), false) }, [isSaved ? "Save changes" : "Save to the test library"]),
+      isSaved ? el("button", { class: "btn small secondary", onclick: () => loadTestSaveCustom(nameOf(), true) }, ["Save as a new test"]) : null,
+    ])]);
+  }
   function renderLoadTestPart(root) {
     const lt = loadTestState();
     const set = (patch) => { Object.assign(state.loadTest, patch); render(); };
@@ -12671,30 +12917,34 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       el("a", { href: "mailto:info@frogracing.us?subject=" + encodeURIComponent("Load test simulations review") }, ["info@frogracing.us"]), ".",
     ]));
     panel.appendChild(el("p", { class: "safety-score-disclaimer load-test-disclaimer" }, ["Disclaimer: these load tests are for illustration only. They're a simplified model of the cage as drawn, to compare designs -- not real simulations or load tests. They don't certify a cage, and they don't predict how it behaves in a crash."]));
-    // 3 options: run 1 simulation (picked below), run them all (listed by
-    // "Where", one clicked shown on the model), or the PDF report of them all.
+    // 3 options: run 1 simulation (picked below, or a custom one), the test
+    // library (the tests ticked there run, listed by "Where", one clicked
+    // shown on the model), or the PDF report of the ticked tests.
     const all = lt.mode === "all";
-    const reportBtn = el("button", { class: "btn small secondary", title: "Run every test at its reference load on this cage and download the results, with a picture of each, as a PDF",
+    const reportBtn = el("button", { class: "btn small secondary", title: "Run the tests ticked in the test library at their reference load on this cage and download the results, with a picture of each, as a PDF",
       onclick: () => generateLoadTestReport() }, ["Generate test report (PDF)"]);
     if (loadTestReporting) { reportBtn.disabled = true; reportBtn.textContent = "Generating the report…"; }
     const modeBtn = (id, label) => el("button", { class: "btn small" + ((id === "all") === all ? "" : " secondary"), disabled: !!loadTestAllBusy,
       onclick: () => {
-        // (All of them: at their reference load -- the one shown too.)
+        // (The library: its tests at their reference load -- the one shown too.)
         if (id === "all") Object.assign(lt, { mode: "all", forceRatio: 1, toFailure: false });
         else lt.mode = "one";
+        if (state.loadTestPicking) loadTestStopPick();
         render();
-        if (id === "all" && !loadTestAllFresh()) setTimeout(() => { if (loadTestRun && loadTestRun.cage) runAllLoadTests(); }, 0);
       } }, [label]);
-    panel.appendChild(el("div", { class: "load-test-report-row" }, [modeBtn("one", "Run 1 simulation"), modeBtn("all", "Run all simulations"), reportBtn]));
+    panel.appendChild(el("div", { class: "load-test-report-row" }, [modeBtn("one", "Run 1 simulation"), modeBtn("all", "Test library"), reportBtn]));
     panel.appendChild(el("p", { class: "load-test-intro" }, [all
-      ? "Every test at its reference load. FIA test forces are based on the weight of the car."
-      : "Choose where to apply the load on the cage and the intensity of the force applied. FIA test forces are based on the weight of the car."]));
+      ? "Each test at its reference load. FIA test forces are based on the weight of the car."
+      : "Choose where to apply the load on the cage -- or a custom test: a point you pick, your own plate, direction and force -- and the intensity of the force applied. FIA test forces are based on the weight of the car."]));
     const rows = [];
     // (Strut towers: only with a bar reaching them)
     const hasStrut = loadTestHasStrut(loadTestRun && loadTestRun.cage && loadTestCageKey(loadTestRun) === loadTestCurrentCageKey ? loadTestRun.cage : null);
     if (lt.group === "strut" && !hasStrut) lt.group = "main";
-    rows.push(["Where", seg([["main", "Main hoop"], ["front", "Front hoop"], ["a_pillar", "A-pillar strike"], ["side_impact", "Side impact"]].concat(hasStrut ? [["strut", "Strut towers"]] : [], [["foot", "Feet"]]), lt.group, "group")]);
-    if (lt.group === "main" || lt.group === "front") {
+    rows.push(["Where", seg([["main", "Main hoop"], ["front", "Front hoop"], ["a_pillar", "A-pillar strike"], ["side_impact", "Side impact"]].concat(hasStrut ? [["strut", "Strut towers"]] : [], [["foot", "Feet"], ["custom", "Custom"]]), lt.group, "group")]);
+    if (lt.group !== "custom" && state.loadTestPicking) loadTestStopPick();
+    if (lt.group === "custom") {
+      loadTestCustomRows(lt, rows);
+    } else if (lt.group === "main" || lt.group === "front") {
       rows.push(["Load", seg([["vertical", "Across"], ["center", "Center"], ["corner", "Top corner"]].concat(lt.group === "front" ? [["side", "Side"]] : []), lt.load, "load")]);
       if (lt.load === "corner" || lt.load === "side") rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
       // (along the car: from the front on the front hoop, from the rear on the main hoop)
@@ -12727,7 +12977,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // The force: a slider in daN, 0 to twice the test's own load, marked at
     // that load (kept as a share of it, so it carries over to another load).
     if (test) {
-      const def = Math.round(test.factor * w);
+      // (a custom test: its own force -- a multiple of w, or fixed)
+      const def = Math.round(spec.kind === "custom" ? (spec.daN > 0 ? spec.daN : spec.factor * w) : test.factor * w);
       const max = Math.ceil((def * 2) / 100) * 100;
       const step = Math.max(10, Math.round(def / 200 / 10) * 10);
       const cur = Math.round(def * (lt.forceRatio || 1));
@@ -12832,7 +13083,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const box = document.getElementById("loadTestResults");
     if (!box) return;
     // (Running them all, or none run yet: no old result standing below the list.)
-    if (state.loadTest && state.loadTest.mode === "all" && (loadTestAllBusy || !loadTestAllFresh())) {
+    if (state.loadTest && state.loadTest.mode === "all" && (loadTestAllBusy || !loadTestAllFresh() || state.loadTestLibEdit)) {
       box.innerHTML = "";
       syncLoadTestViewer(true, loadTestAllBusy ? "Running all simulations…" : "");
       return;

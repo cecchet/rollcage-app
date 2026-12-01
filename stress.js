@@ -1677,6 +1677,8 @@
     tree: { factor: 3.5, limit: 50, fia: false },
     foot: { factor: 3.5, limit: 50, fia: false },
     strut: { factor: 3.5, limit: 50, fia: false },
+    // (the user's own: its force from spec.factor or spec.daN -- see runTest)
+    custom: { factor: 3.5, limit: 50, fia: false },
   };
   const FEET = ["front_left", "front_right", "main_hoop_left", "main_hoop_right", "backstay_left", "backstay_right"];
   const deg = Math.PI / 180;
@@ -1686,8 +1688,12 @@
     const test = TESTS[spec.kind];
     if (!test) return { error: "Unknown load." };
     const w = (opts.weightKg || 1200) + 150;
+    // (A custom test: a multiple of w of its own, or a fixed force in daN.)
+    const custom = spec.kind === "custom";
+    const factor = custom && spec.factor > 0 ? spec.factor : test.factor;
+    const base = custom && spec.daN > 0 ? spec.daN * 10 : factor * w * 10; // daN -> N
     // (spec.force: a share of the test's own load, picked in Part 9)
-    const force = test.factor * w * 10 * (spec.force > 0 ? spec.force : 1); // daN -> N
+    const force = base * (spec.force > 0 ? spec.force : 1);
     const { nodes, elems, bars } = frame;
     const liveNodes = () => { const s = new Set(); elems.forEach((e) => { s.add(e.n1); s.add(e.n2); }); return [...s]; };
     let live = liveNodes();
@@ -2021,6 +2027,56 @@
       const c = mean(fn.map((n) => nodes[n]));
       const a = Math.abs(dir[2]) > 0.5 ? [1, 0, 0] : [0, 0, 1], b = norm(cross(dir, a));
       stamp = { center: sub(c, mul(dir, R + 20)), a, b, halfA: 100, halfB: 100 };
+    } else if (custom) {
+      // The user's own: a plate (spec.plateW along the tube x spec.plateH, mm)
+      // centered on a point picked on a tube (spec.file, spec.point, mm),
+      // pushed along spec.dir. It bears first on whatever's foremost under it
+      // (the tube picked, or one in front of it), then on each tube further
+      // in as it reaches it, like the tree.
+      const label = spec.fileLabel || String(spec.file || "").replace(/\.stl$/i, "");
+      if (!spec.file || !spec.point) return { error: "Pick a point on a tube of the cage: click it on the 3D model." };
+      const bi = bars.findIndex((b) => b.file === spec.file);
+      if (bi < 0) return { error: "This cage has no " + label + " to push on." };
+      // The tube's nearest point to the one picked.
+      let best = null;
+      elems.forEach((e, i) => {
+        if (e.bar !== bi) return;
+        const p1 = nodes[e.n1], ab = sub(nodes[e.n2], p1);
+        const t = Math.max(0, Math.min(1, dot(sub(spec.point, p1), ab) / (dot(ab, ab) || 1)));
+        const p = add(p1, mul(ab, t)), d = dist(p, spec.point);
+        if (!best || d < best.d) best = { i, p, d };
+      });
+      if (!best || best.d > 150) return { error: "The point picked isn't on this cage's " + label + " as drawn." };
+      // (a node there: the tube split at it, unless one's already within 5 mm)
+      const e = elems[best.i];
+      let cn = dist(best.p, nodes[e.n1]) < 5 ? e.n1 : dist(best.p, nodes[e.n2]) < 5 ? e.n2 : -1;
+      if (cn < 0) {
+        nodes.push(best.p);
+        cn = nodes.length - 1;
+        elems.splice(best.i, 1, Object.assign({}, e, { n2: cn }), Object.assign({}, e, { n1: cn }));
+        const bar = bars[e.bar], k1 = bar.nodes.indexOf(e.n1), k2 = bar.nodes.indexOf(e.n2);
+        if (k1 >= 0 && k2 >= 0) bar.nodes.splice(Math.max(k1, k2), 0, cn);
+      }
+      live = liveNodes();
+      dir = norm(spec.dir && Math.hypot(...spec.dir) > 0.1 ? spec.dir : [0, 0, -1]);
+      // (its long side along the tube, as square to the push as it goes)
+      const axis = norm(sub(nodes[e.n2], nodes[e.n1]));
+      let a = sub(axis, mul(dir, dot(axis, dir)));
+      if (Math.hypot(...a) < 0.2) a = Math.abs(dir[2]) > 0.9 ? [1, 0, 0] : cross(dir, [0, 0, 1]);
+      a = norm(a);
+      const b = norm(cross(dir, a));
+      const halfA = Math.max(10, (spec.plateW || 450) / 2), halfB = Math.max(10, (spec.plateH || 250) / 2);
+      const c = nodes[cn];
+      const under = live.filter((n) => { const v = sub(nodes[n], c); return Math.abs(dot(v, a)) <= halfA && Math.abs(dot(v, b)) <= halfB; });
+      // (a tube up to 10 cm in front of the one picked is hit first; up to 25 cm
+      // behind it, reached as it goes in -- not a tube further ahead, nor the far side of the car)
+      const depth = (n) => dot(sub(nodes[n], c), dir);
+      const near = under.filter((n) => depth(n) >= -100 && depth(n) <= 250);
+      const h = Math.min(...near.map(depth));
+      contacts = near.filter((n) => depth(n) <= h + 30);
+      pending = near.filter((n) => depth(n) > h + 30).map((n) => [n, depth(n) - h]);
+      const face = add(c, mul(dir, h));
+      stamp = { center: sub(face, mul(dir, R + 20)), a, b, halfA, halfB };
     }
     if (!contacts.length || !stamp) return { error: "No place to apply this load on the cage as drawn." };
     // A-pillar tubes gusseted to the car's A-pillar: tube + car pillar.
@@ -2052,7 +2108,7 @@
     };
     const first = res.marks.find((m) => m.kind === "rupture" || m.kind === "buckle");
     return {
-      kind: spec.kind, force, factor: test.factor, limit: test.limit, fia: test.fia, deflection: res.deflection, unstable: !!res.unstableAt || res.why === "unstable", drawnMove: res.stampMove, peak: res.peak, path: res.path, elastic, boosted, gussets: gusseted.length,
+      kind: spec.kind, force, factor, limit: test.limit, fia: test.fia, deflection: res.deflection, unstable: !!res.unstableAt || res.why === "unstable", drawnMove: res.stampMove, peak: res.peak, path: res.path, elastic, boosted, gussets: gusseted.length,
       collapsed: res.collapsed, stopped: res.stopped, reached: res.reached, why: res.why, toFailure: res.toFailure, peakMove: res.sPeak,
       u: res.u, contacts: lin.contacts, dir, maxUtil, maxMove, stamp, fixed: fixed.map((n) => nodes[n]),
       worstFile: worst ? bars[worst.bar].file : null,

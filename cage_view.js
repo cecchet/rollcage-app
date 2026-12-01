@@ -229,6 +229,9 @@
   let onReadyCbs = [];
   let ready = false;
   let partClickCb = null;
+  // (While set, a click picks a point on a tube instead -- see pickSurface.)
+  let surfaceClickCb = null, pickSurface = null;
+  function onSurfaceClick(cb) { surfaceClickCb = cb; }
   let partDoubleClickCb = null;
   let partHoverCb = null;
   // Re-runs the hover hit-test at the cursor's last position -- set up in
@@ -315,6 +318,8 @@
     let pendingClickTimer = null;
     let lastClickTime = 0, lastClickX = 0, lastClickY = 0;
     function registerClick(clientX, clientY) {
+      // (Picking a point -- a custom load test's: every click goes there, at once.)
+      if (surfaceClickCb) { surfaceClickCb(pickSurface(clientX, clientY)); return; }
       const now = performance.now();
       const isDouble = now - lastClickTime < CLICK_WINDOW_MS && Math.abs(clientX - lastClickX) < 12 && Math.abs(clientY - lastClickY) < 12;
       lastClickTime = isDouble ? 0 : now; // consumed so a 3rd rapid click doesn't chain into another "double"
@@ -465,6 +470,18 @@
       const file = Object.keys(meshes).find((f) => meshes[f] === hitMesh);
       return file ? { file, frac: axisFraction(hitMesh, hits[0].point) } : null;
     }
+    // The exact point under the cursor on a tube of the cage as drawn (lit,
+    // even while the load test's own drawing hides it): { file, point } in
+    // mm, the same axes as stressGeometry -- or null.
+    pickSurface = (clientX, clientY) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      raycaster.setFromCamera(new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1), camera);
+      const tubes = [...litFiles].filter((f) => meshes[f] && !/gusset|^Foot |\.virtual$|^(Driver|Codriver)/i.test(f)).map((f) => meshes[f]);
+      const hit = raycaster.intersectObjects(tubes)[0];
+      if (!hit) return null;
+      const file = Object.keys(meshes).find((f) => meshes[f] === hit.object);
+      return file ? { file, point: [hit.point.x * 10, hit.point.y * 10, hit.point.z * 10] } : null;
+    };
     function pickPart(e, isDouble) {
       const cb = isDouble ? partDoubleClickCb : partClickCb;
       if (!cb) return;
@@ -3496,7 +3513,7 @@
     if (compare.update) compare.update(now);
     compare.renderer.render(compare.scene, compare.camera);
   }
-  window.CageView = { getAngle, setGussets, setHoles, setVisible, resize, init, applyState, refreshHover, setMeshTransforms, resetView, setOrbit, onReady, onPartClick, onPartDoubleClick, onPartHover, setDriverMirrored, getMeshAxisBounds, getAllFiles, setGaps, focusShots, setDoorBends, setMainHoopLean, setBackstayAngle, setFrontRollbarAngle, setJunctionOffsets, getModeledBackstayAngle, setBackground, resetBackground, snapshot, viewImage, viewCanvas, compareCanvas, printParts, stressGeometry, showStress, showCompare, stressControl, stressSnapshot };
+  window.CageView = { getAngle, setGussets, setHoles, setVisible, resize, init, applyState, refreshHover, setMeshTransforms, resetView, setOrbit, onReady, onPartClick, onPartDoubleClick, onPartHover, onSurfaceClick, setDriverMirrored, getMeshAxisBounds, getAllFiles, setGaps, focusShots, setDoorBends, setMainHoopLean, setBackstayAngle, setFrontRollbarAngle, setJunctionOffsets, getModeledBackstayAngle, setBackground, resetBackground, snapshot, viewImage, viewCanvas, compareCanvas, printParts, stressGeometry, showStress, showCompare, stressControl, stressSnapshot };
 
   function boot() {
     const container = document.getElementById("cageViewerContainer");

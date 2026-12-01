@@ -267,6 +267,19 @@ body.load-test-comparing .cage-viewer-panel:has(.cage-viewer-container.load-test
 .load-test-tubing-swatch { width: 26px; height: 8px; border-radius: 4px; flex: none; box-shadow: 0 0 0 1px rgba(127, 127, 127, 0.55); }
 /* Part 9, all simulations: by "Where" in collapsible sections, a test a line. */
 .load-test-all { margin: 8px 0; flex-basis: 100%; }
+/* The test library: a tick per test; a custom test's Edit / Delete. */
+.load-test-library-bar { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.load-test-library-item { display: grid; grid-template-columns: 1.4em 3.2em 1fr auto; gap: 8px; align-items: center; padding: 3px 6px; border-radius: 6px; font-size: 0.85rem; cursor: pointer; }
+.load-test-library-item:hover { background: var(--info-bg); }
+.load-test-library-actions { display: flex; gap: 4px; }
+.load-test-library-empty { margin: 4px 6px; font-size: 0.85rem; }
+/* A custom test's choices. */
+.load-test-num { width: 6em; }
+.load-test-name { min-width: 12em; }
+.load-test-angle { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
+.load-test-angle input[type=range] { width: 140px; }
+.load-test-pick-hint { color: var(--accent); font-weight: 600; }
+#cageViewerContainer.load-test-picking canvas { cursor: crosshair; }
 .load-test-all-group { border: 1px solid var(--border); border-radius: 8px; margin: 6px 0; padding: 4px 8px; }
 .load-test-all-group > summary { cursor: pointer; padding: 4px 0; }
 .load-test-all-item { display: grid; grid-template-columns: 3.2em minmax(8em, 1.6fr) minmax(7em, 1fr) minmax(9em, 1.2fr); gap: 8px; align-items: baseline; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 6px; padding: 4px 6px; color: var(--ink); font: inherit; font-size: 0.85rem; cursor: pointer; }
