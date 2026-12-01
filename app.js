@@ -11857,6 +11857,31 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // request while one runs replaces it (that worker is stopped); without
   // workers, run here. Resolves to { result, curves } (curves.frames: the steps).
   let loadTestWorker = null, loadTestJobs = 0;
+  // The step of the push the 3D view shows (null: no steps), for loadTestTubeLoad.
+  let loadTestShownStep = null;
+  // A tube's load in the test shown, for its hover label: how close it comes
+  // to bending for good (stress over yield) at the step shown, and its peak
+  // over the whole push. (Tubes are only colored past 40% -- this shows the
+  // rest.) A tube's curves are its runs between joints; the most loaded wins.
+  function loadTestTubeLoad(file) {
+    const curves = loadTestRun && loadTestRun.result && !loadTestRun.result.error && loadTestRun.curves;
+    if (!curves) return null;
+    const frames = curves.frames;
+    const k = frames && loadTestShownStep != null && frames[loadTestShownStep] ? loadTestShownStep : null;
+    let now = 0, peak = 0, found = false;
+    curves.forEach((c, i) => {
+      if (c.file !== file) return;
+      found = true;
+      peak = Math.max(peak, ...c.util);
+      if (frames) frames.forEach((f) => { peak = Math.max(peak, ...f.util[i]); });
+      now = Math.max(now, ...(k != null ? frames[k].util[i] : c.util));
+    });
+    if (!found) return null;
+    // (2: broken -- see stress.js's utilOf; 1: bent for good)
+    const short = (u) => (u >= 2 ? "broken" : u >= 1 ? "bent for good" : Math.round(u * 100) + "%");
+    const now_ = short(now), peak_ = short(peak);
+    return (/%$/.test(now_) ? now_ + " of what bends it for good" : now_) + (peak_ !== now_ ? " (peak: " + peak_ + ")" : "");
+  }
   function loadTestCompute(cage, spec, weightKg) {
     const noCage = { result: { error: "There's no cage to test yet: pick its design in " + partName(1) + "." }, curves: [] };
     if (!cage.geo.tubes.length) return Promise.resolve(noCage);
@@ -12768,6 +12793,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     ])]);
     let lastS = null, lastR = null;
     ctl("listen", (st) => {
+      loadTestShownStep = st.n > 1 ? st.k : null;
       if (st.s != null) { lastS = st.s; lastR = st.R; }
       loadTestSpeed = st.speed;
       playBtn.dataset.playing = st.playing ? "1" : "0";
@@ -13112,6 +13138,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     let label = null;
     if (file && state.activeTab === LOAD_TEST_PHASE) {
       label = (loadTestRun && loadTestRun.cage && loadTestRun.cage.labels && loadTestRun.cage.labels[file]) || loadTestBarLabel(file);
+      const load = label && loadTestTubeLoad(file);
+      if (load) label += " -- " + load;
     } else if (file && state.damageSelectMode) {
       label = damagedPartLabel(file) + (state.damageSelectMode.files.has(file) ? " -- damaged (click to unmark)" : " -- click to mark as damaged");
     } else if (file && state.pictureSelectMode) {
