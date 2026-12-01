@@ -917,8 +917,10 @@
           K.addAt(dofOf[n] + a, sd, -kLink * dir[a]);
           // (along the push, tied to the stamp; across it, held: the stamp
           // stays where it bears -- the FIA's stamp "remains in the area" of
-          // its corner -- so what it pushes doesn't slide out from under it)
-          for (let b = a; b < 3; b++) K.addAt(dofOf[n] + a, dofOf[n] + b, kLink * dir[a] * dir[b] + kLink * ((a === b ? 1 : 0) - dir[a] * dir[b]));
+          // its corner -- so what it pushes doesn't slide out from under it.
+          // Not a strut tower's: frame.slides, see runTest.)
+          const across = frame.slides ? 0 : kLink;
+          for (let b = a; b < 3; b++) K.addAt(dofOf[n] + a, dofOf[n] + b, kLink * dir[a] * dir[b] + across * ((a === b ? 1 : 0) - dir[a] * dir[b]));
         }
       });
       if (!active.length) K.addAt(sd, sd, 1);
@@ -1200,6 +1202,7 @@
     K.touch(sd, sd);
     K.alloc();
     const kLink = 1e7;
+    const kAcross = frame.slides ? 0 : kLink;
 
     const uTot = nodes.map(() => new Float64Array(6));
     const orig = nodes.map((p) => p.slice());
@@ -1248,8 +1251,8 @@
         K.addAt(sd, sd, kLink);
         for (let a = 0; a < 3; a++) {
           K.addAt(dofOf[n] + a, sd, -kLink * dir[a]);
-          // (across the push, held: the stamp keeps what it pushes from sliding off)
-          for (let b2 = a; b2 < 3; b2++) K.addAt(dofOf[n] + a, dofOf[n] + b2, kLink * dir[a] * dir[b2] + kLink * ((a === b2 ? 1 : 0) - dir[a] * dir[b2]));
+          // (across the push, held: the stamp keeps what it pushes from sliding off -- unless frame.slides)
+          for (let b2 = a; b2 < 3; b2++) K.addAt(dofOf[n] + a, dofOf[n] + b2, kLink * dir[a] * dir[b2] + kAcross * ((a === b2 ? 1 : 0) - dir[a] * dir[b2]));
         }
       });
       // (A node nothing holds any more stays put; a tiny spring on every
@@ -1371,7 +1374,7 @@
         const L = linkForce(n);
         // (across the push, held where it was reached)
         const u = [0, 1, 2].map((c) => uTot[n][c] - g.u[c]), along = dir[0] * u[0] + dir[1] * u[1] + dir[2] * u[2];
-        for (let c = 0; c < 3; c++) r[dofOf[n] + c] += dir[c] * L - kLink * (u[c] - dir[c] * along);
+        for (let c = 0; c < 3; c++) r[dofOf[n] + c] += dir[c] * L - kAcross * (u[c] - dir[c] * along);
       });
       return r;
     }
@@ -1717,7 +1720,7 @@
       return roof[0];
     };
     // (pending: [node, how far in] -- tubes the stamp reaches as it goes)
-    let contacts = [], pending = [], dir, stamp, fixed = frame.fixed, rotFixed = [], bonded = false;
+    let contacts = [], pending = [], dir, stamp, fixed = frame.fixed, rotFixed = [], bonded = false, slides = false;
 
     // A plate (axes a, b; half sizes) pushed along dir onto the highest
     // points under it, centered on point c.
@@ -1992,6 +1995,11 @@
       rotFixed = sn;
       contacts = sn;
       bonded = true;
+      // (The tower's plate pushed along the load only: free to move across
+      // it, so every tube welded to it -- the 253-25's 2 bars and a
+      // transverse bar -- shares what the push sends sideways, rather than
+      // the stamp holding the plate in place and taking it.)
+      slides = true;
       const c = mean(sn.map((n) => nodes[n]));
       const a = Math.abs(dir[2]) > 0.5 ? [1, 0, 0] : [0, 0, 1], b = norm(cross(dir, a));
       stamp = { center: sub(c, mul(dir, R + 20)), a, b, halfA: 100, halfB: 100 };
@@ -2024,7 +2032,7 @@
       if (pe.length) boosted.push(name);
     });
     const gusseted = markGussets(frame, opts.gussets || []);
-    const fr = Object.assign({}, frame, { fixed, rotFixed, bonded });
+    const fr = Object.assign({}, frame, { fixed, rotFixed, bonded, slides });
     const lin = solveStamp(fr, contacts, dir, force);
     if (lin.error) return lin;
     const elastic = lin.stampMove;
