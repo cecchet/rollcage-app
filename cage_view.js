@@ -555,6 +555,7 @@
         if (loadedCount === PARTS.length) {
           createFootExtras();
           createGeneratedParts();
+          createHaloParts();
           ready = true;
           fitCamera();
           onReadyCbs.forEach((cb) => cb());
@@ -573,6 +574,56 @@
         geometry.computeVertexNormals();
         addProceduralPart(file, geometry, new THREE.Vector3());
         meshes[file].userData.genKey = "{}";
+      });
+    }
+
+    // A halo cage's parts, cut from the front laterals across their roof
+    // run, where the windshield transverse bar meets them (its middle along
+    // the car, HALO_CUT_X): the halo's sides -- each lateral's roof run, from
+    // there back to the main rollbar, a U with the transverse bar -- and the
+    // front pillars welded under its front corners (the leg, its bend and the
+    // stub up to the corner). Each triangle clipped at the plane, so the cut
+    // is clean; app.js shows them only for a halo cage, in place of the laterals.
+    let HALO_CUT_X = 144;
+    function createHaloParts() {
+      const tm = meshes["Transverse member.stl"];
+      if (tm) {
+        const tp = tm.userData.basePositions;
+        let lo = Infinity, hi = -Infinity;
+        for (let i = 0; i < tp.length; i += 3) { lo = Math.min(lo, tp[i] + tm.position.x); hi = Math.max(hi, tp[i] + tm.position.x); }
+        if (isFinite(lo)) HALO_CUT_X = (lo + hi) / 2;
+      }
+      [["left", "Front left lateral.stl"], ["right", "Front right lateral.stl"]].forEach(([side, file]) => {
+        const src = meshes[file];
+        if (!src) return;
+        const pos = src.userData.rawPositions, x0 = src.position.x, XC = HALO_CUT_X - x0;
+        const up = [], down = [];
+        // (keepRear: the halo's side, behind the cut; else the pillar, ahead of it)
+        const clip = (tri, keepRear, out) => {
+          const poly = [];
+          const inside = (v) => (keepRear ? v[0] >= XC : v[0] <= XC);
+          for (let i = 0; i < 3; i++) {
+            const a = tri[i], b = tri[(i + 1) % 3];
+            const ia = inside(a), ib = inside(b);
+            if (ia) poly.push(a);
+            if (ia !== ib) { const k = (XC - a[0]) / (b[0] - a[0]); poly.push([XC, a[1] + k * (b[1] - a[1]), a[2] + k * (b[2] - a[2])]); }
+          }
+          for (let i = 1; i + 1 < poly.length; i++) out.push(...poly[0], ...poly[i], ...poly[i + 1]);
+        };
+        for (let i = 0; i < pos.length; i += 9) {
+          const tri = [[pos[i], pos[i + 1], pos[i + 2]], [pos[i + 3], pos[i + 4], pos[i + 5]], [pos[i + 6], pos[i + 7], pos[i + 8]]];
+          clip(tri, true, up);
+          clip(tri, false, down);
+        }
+        [["Halo " + side + ".stl", up], ["Halo pillar " + side + ".stl", down]].forEach(([name, arr]) => {
+          const positions = new Float32Array(arr);
+          const geometry = new THREE.BufferGeometry();
+          geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+          geometry.computeVertexNormals();
+          addProceduralPart(name, geometry, src.position);
+          meshes[name].userData.rawPositions = positions;
+          meshes[name].userData.geometryVariant = null;
+        });
       });
     }
 

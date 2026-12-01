@@ -29,7 +29,7 @@ function dashOptions() {
     colors: Object.assign({ [XL]: "#ffd54f", [XR]: "#ffd54f" }, dash === OEM ? { [OEM]: "#9aa4b8" } : {}),
   });
   return {
-    no: { files: [OEM], colors: { [OEM]: "#9aa4b8" } }, yes: [D29],
+    no: { files: [OEM], colors: { [OEM]: "#9aa4b8" } }, yes: [D29], none: [],
     "transverse-1": x(1), "transverse-2": x(2),
     "oem-transverse-1": x(1, OEM), "oem-transverse-2": x(2, OEM),
     "253-29-transverse-1": x(1, D29), "253-29-transverse-2": x(2, D29),

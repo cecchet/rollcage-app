@@ -180,7 +180,7 @@
   // in style.css).
   // Bumped by tools/choice-images.mjs each time it redraws the pictures, so
   // browsers fetch the new ones instead of their cached copies.
-  const IMG_V = 11;
+  const IMG_V = 17;
   const wrapImg = (src) => `<img src="images/${src}?v=${IMG_V}" alt="" class="diagram-icon diagram-icon-photo">`;
 
   // ---- Base structure layout (253-1/253-2/253-3/half rollcage) -- real
@@ -190,6 +190,7 @@
   D["253-2"] = wrapImg("base_structure_253-2.png");
   D["253-3"] = wrapImg("base_structure_253-3.png");
   D["half-rollcage"] = wrapImg("base_structure_half_rollcage.png");
+  D["halo"] = wrapImg("base_structure_halo.png");
   // The 4 roof corner gussets on a 253-3 (as ghost bars), drawn from the 3D
   // model by tools/roof-corner-gussets-image.mjs.
   D["roof-corner-gussets"] = wrapImg("roof_corner_gussets.png");
@@ -204,7 +205,7 @@
     D["253-31-windshield-" + o] = wrapImg("253-31-windshield_" + o + ".png");
   });
   // The dash bar card: OEM / 253-29 dash bar and/or the transverse X (rules-data.js DASH_BAR_OPTIONS).
-  ["no", "yes", "transverse-1", "transverse-2", "oem-transverse-1", "oem-transverse-2", "253-29-transverse-1", "253-29-transverse-2"]
+  ["no", "yes", "none", "transverse-1", "transverse-2", "oem-transverse-1", "oem-transverse-2", "253-29-transverse-1", "253-29-transverse-2"]
     .forEach((o) => { D["dash-" + o] = wrapImg("dash_" + o + ".png"); });
   // 253-31 built as a tube, a taco gusset (bent sheet metal) or a single plate.
   ["tube", "taco", "single_plate"].forEach((o) => {

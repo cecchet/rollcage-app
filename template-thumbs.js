@@ -39,7 +39,7 @@ window.TEMPLATE_MODEL_THUMBS = {
  },
  "cttc-roll-cage-b3": {
   "src": "images/templates/model-3d/cttc-roll-cage-b3.jpg",
-  "key": "7624bcfc"
+  "key": "c536bd4"
  },
  "cttc-roll-cage-a-optional": {
   "src": "images/templates/model-3d/cttc-roll-cage-a-optional.jpg",

@@ -524,7 +524,7 @@
   // "backstays" is then hidden but answered "yes".
   function backstaysImplied() {
     const layout = state && state.answers && state.answers.main_structure_layout && state.answers.main_structure_layout.value;
-    return ["253-1", "253-2", "253-3", "half-rollcage"].includes(layout);
+    return ["253-1", "253-2", "253-3", "halo", "half-rollcage"].includes(layout);
   }
   function impliedAnswer(elementId) { return elementId === "backstays" && backstaysImplied(); }
   function syncImpliedAnswers() {
@@ -7014,7 +7014,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             // guarantee a main rollbar and 2 backstays by definition --
             // pre-select those (still shown/editable) rather than hiding
             // them outright.
-            if (elm.id === "main_structure_layout" && ["253-1", "253-2", "253-3", "half-rollcage"].includes(opt.id)) {
+            if (elm.id === "main_structure_layout" && ["253-1", "253-2", "253-3", "halo", "half-rollcage"].includes(opt.id)) {
               setAnswer("main_rollbar_present", { value: "yes" });
               setAnswer("backstays", { value: "yes" });
               // Clear any stale "Lateral rollbars" answer from a previous
@@ -7871,6 +7871,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // 253-22) is green at 10, a single diagonal orange at 5.
   const DIAGONAL_TIER_POINTS = { green: 10, orange: 5, red: 0 };
   const ELEMENT_TIER_POINTS = {
+    dash_bar_present: { red: -50 },
     main_hoop_diagonals: DIAGONAL_TIER_POINTS,
     roof_bars: DIAGONAL_TIER_POINTS,
     backstay_diagonals: DIAGONAL_TIER_POINTS,
@@ -7927,7 +7928,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     rear_transversal_present: optionalBarSafetyTier,
     rear_lower_x_present: optionalBarSafetyTier,
     anti_intrusion_present: optionalBarSafetyTier,
-    dash_bar_present: optionalBarSafetyTier,
+    // (None -- the cage tied to no dash bar at all: red, -50, ELEMENT_TIER_POINTS)
+    dash_bar_present: (v) => (v === "none" ? "red" : optionalBarSafetyTier(v)),
     lower_main_hoop_bar_present: optionalBarSafetyTier,
     temple_bar_present: optionalBarSafetyTier,
     windshield_reinforcement_present: optionalBarSafetyTier,
@@ -8117,6 +8119,11 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const structureAnswer = getAnswer("main_structure_layout");
       if (["253-1", "253-2", "253-3"].includes(structureAnswer.value)) {
         addRow("main_structure_layout", structureElm.name, "green", elementSummary(structureElm, structureAnswer), 20);
+      }
+      // A halo cage: banned -- its front pillars only welded under the halo's
+      // corners, no continuous front hoop to hold the roof up in a rollover.
+      if (structureAnswer.value === "halo") {
+        addRow("main_structure_layout", structureElm.name, "red", "Halo cage -- banned: the front pillars are only welded under the halo's corners, with no continuous front hoop -- violation", -200, { elementId: "main_structure_layout" }, { violation: true });
       }
       // A roll bar / half rollcage, against FIA: what it doesn't have, scored
       // as a full cage missing it would be -- no front rollbar or laterals
@@ -9114,6 +9121,19 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       "Left backstay.stl": CAGE_COLOR.backstay,
       "Right backstay.stl": CAGE_COLOR.backstay,
     },
+    // A halo cage: the U over the roof -- the windshield transverse bar and
+    // the halo's 2 sides (cage_view.js's "Halo left/right.stl", each lateral
+    // cut just below its front bend: the bend is the halo's) -- in one color,
+    // the front pillars welded under it ("Halo pillar ...") in the laterals'.
+    // The laterals themselves hidden then (computeCageColors).
+    halo: {
+      "Main rollbar.stl": CAGE_COLOR.main,
+      "Halo left.stl": CAGE_COLOR.member, "Halo right.stl": CAGE_COLOR.member,
+      "Halo pillar left.stl": CAGE_COLOR.side, "Halo pillar right.stl": CAGE_COLOR.side,
+      "Transverse member.stl": CAGE_COLOR.member,
+      "Left backstay.stl": CAGE_COLOR.backstay,
+      "Right backstay.stl": CAGE_COLOR.backstay,
+    },
   };
   function baseStructureColors(value) {
     if (!value || !BASE_STRUCTURE_MAPS[value]) return null;
@@ -9412,6 +9432,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   const FILE_TO_TUBE_ROW = {
     "Main rollbar.stl": "main_rollbar",
     "Front left lateral.stl": "front_laterals_left", "Front right lateral.stl": "front_laterals_right",
+    // (a halo cage's: its sides and front pillars, cut from the laterals)
+    "Halo left.stl": "front_laterals_left", "Halo right.stl": "front_laterals_right",
+    "Halo pillar left.stl": "front_laterals_left", "Halo pillar right.stl": "front_laterals_right",
     "Transverse member.stl": "transverse_member",
     "Left backstay.stl": "backstays_left", "Right backstay.stl": "backstays_right",
     // "Main diagonal 1" is the TOP-RIGHT-originating leg (used alone for the
@@ -10364,6 +10387,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       // 253-31 tacos too, unless their row says there's no hole.
       .concat(gussets31().filter(({ row, build }) => build === "taco" && getAnswer("reinforcement_31_gussets__" + row + "__hole_diameter").value !== "none").map(({ file }) => file));
   }
+  const HALO_FILES = ["Halo left.stl", "Halo right.stl", "Halo pillar left.stl", "Halo pillar right.stl"];
   function computeCageColors() {
     const colors = {};
     const owner = {};
@@ -10378,6 +10402,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     GUSSET_LOCATIONS.forEach((l) => {
       if (l.design && (!gussetLocationActive(l) || !isDoor9Bent(getAnswer("door_bars_" + (/left$/.test(l.row) ? "left" : "right")).value))) colors[l.file] = "hidden";
     });
+    // A halo cage: its parts in place of the front laterals (they'd sit right
+    // over each other); any other cage, the laterals.
+    (getAnswer("main_structure_layout").value === "halo" ? ["Front left lateral.stl", "Front right lateral.stl"] : HALO_FILES).forEach((f) => { colors[f] = "hidden"; });
 
     // Driver/Codriver mannequins -- not tied to any checklist answer, so
     // resolved independently of everything below. The driver is always
@@ -11613,10 +11640,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // weight's), scale, animate, kept: { key, deflection, maxUtil } }.
   // FIA's minimum sizes, for a tube whose size isn't entered yet (Part 2).
   const LOAD_TEST_DEFAULT_SIZE = { primary: { D: 45, t: 2.5 }, secondary: { D: 38, t: 2.5 } };
-  const LOAD_TEST_MAIN_STRUCTURE = /^(Main rollbar|Front (left|right) lateral|(Left|Right) backstay|Transverse member)/;
+  const LOAD_TEST_MAIN_STRUCTURE = /^(Main rollbar|Front (left|right) lateral|Halo |(Left|Right) backstay|Transverse member)/;
   const LOAD_TEST_FILES = {
     mainHoop: (file) => /^Main rollbar/.test(file),
-    frontHoop: (file) => /^Front (left|right) lateral/.test(file),
+    frontHoop: (file) => /^Front (left|right) lateral|^Halo (pillar )?(left|right)/.test(file),
     doorBar: (file) => /door bar|^Nascar/i.test(file),
     // (the dash bar, its X, or the OEM one)
     dashBar: (file) => /dash bar|^Transverse bar/i.test(file),
@@ -11654,8 +11681,22 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (toFailure: pushed until it gives way, whatever the force.)
     return Object.assign(loadTestSpecBase(lt), lt.toFailure ? { force: 1, toFailure: true } : { force: lt.forceRatio || 1 });
   }
+  // A cage with a bar to its strut towers (a 253-25, or the transverse dash
+  // bars): the strut tower impacts (from what's drawn, or the cage tested).
+  function loadTestHasStrut(cage) {
+    const geo = cage ? cage.geo : window.CageView && window.CageView.stressGeometry && window.CageView.stressGeometry();
+    return !!geo && geo.tubes.some((t) => /^253-25|^Transverse bar/i.test(t.file));
+  }
   function loadTestSpecBase(lt) {
-    if (lt.group === "main" || lt.group === "front") return { kind: lt.group + "_" + lt.load, side: lt.side };
+    if (lt.group === "strut") return { kind: "strut", side: lt.side, from: lt.strutFrom || "front" };
+    if (lt.group === "main" || lt.group === "front") {
+      // (A top corner: the FIA's angled plate, or the same plate straight down, or in from the side.)
+      // (along the car: from the front on the front hoop, from the rear on the main hoop -- not the other way)
+      const along = lt.group === "front" ? "front" : "rear";
+      const push = lt.load === "corner" ? ({ down: "_down", side: "_side", [along]: "_" + along }[lt.cornerPush] || "")
+        : lt.load === "center" ? ({ [along]: "_" + along }[lt.centerPush] || "") : "";
+      return { kind: lt.group + "_" + lt.load + push, side: lt.side };
+    }
     if (lt.group === "side_impact") {
       if (lt.impact === "main") return { kind: "main_side", side: lt.side };
       if (lt.impact === "dash") return { kind: "dash", side: lt.side, from: lt.dashFrom || "side" };
@@ -11663,7 +11704,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       return { kind: "side_impact", side: lt.side };
     }
     if (lt.group === "a_pillar") return { kind: "a_pillar", side: lt.side };
-    const from = /^main_hoop/.test(lt.foot) ? "side" : lt.from;
+    const from = lt.from === "bottom" ? "bottom" : /^main_hoop/.test(lt.foot) ? "side" : lt.from;
     return { kind: "foot", foot: lt.foot, from };
   }
   function loadTestKey(spec) { return JSON.stringify(spec); }
@@ -11964,11 +12005,23 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const foot = (LOAD_TEST_FEET.find(([id]) => id === spec.foot) || [null, ""])[1].toLowerCase();
     const along = /^front/.test(spec.foot || "") ? "from the front" : "from the rear";
     switch (spec.kind) {
-      case "main_vertical": return "7.5 × " + w + " daN pushed straight down on the top of the main hoop by a rigid plate as wide as the hoop: the FIA's main rollbar test.";
+      case "main_vertical": return "7.5 × " + w + " daN pushed straight down across the whole top of the main hoop by a rigid plate as wide as the hoop: the FIA's main rollbar test.";
       case "main_corner": return "3.5 × " + w + " daN on the main hoop's top " + side + " corner, through a 450 × 250 mm plate tilted 5° to the rear and 25° outward: the FIA's front rollbar test, on the main hoop.";
       case "main_side": return "3.5 × " + w + " daN pushed in on the main hoop's " + side + " upright, 550 mm above its foot: the FIA's side load test (for cages built for racing without a codriver).";
-      case "front_vertical": return "7.5 × " + w + " daN pushed straight down on the top of the front hoop by a rigid plate as wide as the hoop: the FIA's main rollbar test, on the front hoop.";
+      case "front_vertical": return "7.5 × " + w + " daN pushed straight down across the whole top of the front hoop by a rigid plate as wide as the hoop: the FIA's main rollbar test, on the front hoop.";
       case "front_corner": return "3.5 × " + w + " daN on the front hoop's top " + side + " corner, through a 450 × 250 mm plate tilted 5° forward and 25° outward: the FIA's front rollbar test.";
+      case "main_corner_down": return "3.5 × " + w + " daN pushed straight down on the main hoop's top " + side + " corner by a flat 450 × 250 mm plate, its long side along the car.";
+      case "main_corner_side": return "3.5 × " + w + " daN pushed in from the side on the main hoop's top " + side + " corner by an upright 450 × 250 mm plate, its long side along the car.";
+      case "front_corner_down": return "3.5 × " + w + " daN pushed straight down on the front hoop's top " + side + " corner by a flat 450 × 250 mm plate, its long side along the car.";
+      case "front_corner_side": return "3.5 × " + w + " daN pushed in from the side on the front hoop's top " + side + " corner by an upright 450 × 250 mm plate, its long side along the car.";
+      case "main_corner_front": return "3.5 × " + w + " daN pushed toward the rear on the main hoop's top " + side + " corner by an upright 450 × 250 mm plate, from the front.";
+      case "main_corner_rear": return "3.5 × " + w + " daN pushed toward the front on the main hoop's top " + side + " corner by an upright 450 × 250 mm plate, from the rear.";
+      case "front_corner_front": return "3.5 × " + w + " daN pushed toward the rear on the front hoop's top " + side + " corner by an upright 450 × 250 mm plate, from the front.";
+      case "front_corner_rear": return "3.5 × " + w + " daN pushed toward the front on the front hoop's top " + side + " corner by an upright 450 × 250 mm plate, from the rear.";
+      case "main_center_front": return "3.5 × " + w + " daN pushed toward the rear on the middle of the main hoop's top by an upright 250 × 250 mm plate, from the front.";
+      case "main_center_rear": return "3.5 × " + w + " daN pushed toward the front on the middle of the main hoop's top by an upright 250 × 250 mm plate, from the rear.";
+      case "front_center_front": return "3.5 × " + w + " daN pushed toward the rear on the middle of the front hoop's top by an upright 250 × 250 mm plate, from the front.";
+      case "front_center_rear": return "3.5 × " + w + " daN pushed toward the front on the middle of the front hoop's top by an upright 250 × 250 mm plate, from the rear.";
       case "main_center": return "3.5 × " + w + " daN pushed straight down on the middle of the main hoop's top by a 250 × 250 mm plate.";
       case "front_center": return "3.5 × " + w + " daN pushed straight down on the middle of the front hoop's top by a 250 × 250 mm plate.";
       case "a_pillar": return "3.5 × " + w + " daN striking the middle of the " + side + " A-pillar (the front hoop's windshield lateral) from the front.";
@@ -11976,7 +12029,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       case "front_side": return "3.5 × " + w + " daN pushed in on the front hoop's " + side + " pillar, 550 mm above its foot: the FIA's side load test, on the front hoop.";
       case "tree": return "3.5 × " + w + " daN pushed in on the " + side + " side by a tree: an upright bar from the sill bar up to the roof's side rail, where the door bars cross: it strikes the door bars first, then whatever it reaches further in -- the roof rail if the side gives way.";
       case "side_impact": return "3.5 × " + w + " daN pushed in on the " + side + " door bars by a vertical bar where they cross, from the sill bar to the top door bar.";
-      case "foot": return "3.5 × " + w + " daN pushing the " + foot + " foot in " + (spec.from === "side" ? "from the side" : spec.from === "45" ? "at 45°, " + along + " and the side" : along) + ", the other feet fixed.";
+      case "strut": return "3.5 × " + w + " daN pushing the " + side + " strut tower, where the 253-25 or the transverse dash bars reach it, " + ({ side: "in from the side", top: "down from the top", bottom: "up from the bottom" }[spec.from] || "from the front") + ", the cage's feet and the other strut tower fixed.";
+      case "foot": return "3.5 × " + w + " daN pushing the " + foot + " foot " + (spec.from === "bottom" ? "up from the bottom" : "in " + (spec.from === "side" ? "from the side" : spec.from === "45" ? "at 45°, " + along + " and the side" : along)) + ", the other feet fixed.";
       default: return "";
     }
   }
@@ -12045,16 +12099,24 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // (as its result box shows them) and a picture of the cage at the end of
   // the push, seen from the side the load comes from.
   let loadTestReporting = false;
-  function loadTestReportTests() {
+  function loadTestReportTests(cage) {
     const tests = [];
     const sides = [["left", "Left"], ["right", "Right"]];
     const add = (where, load, label, spec) => tests.push({ where, load, label, spec: Object.assign({ force: 1 }, spec) });
-    add("Main hoop", "Vertical", "", { kind: "main_vertical", side: "left" });
-    add("Main hoop", "Center", "", { kind: "main_center", side: "left" });
-    sides.forEach(([s, S]) => add("Main hoop", "Top corner", S, { kind: "main_corner", side: s }));
-    add("Front hoop", "Vertical", "", { kind: "front_vertical", side: "left" });
-    add("Front hoop", "Center", "", { kind: "front_center", side: "left" });
-    sides.forEach(([s, S]) => add("Front hoop", "Top corner", S, { kind: "front_corner", side: s }));
+    // (each top corner: the angled plate, then straight down, then from the side)
+    // (along the car: from the front on the front hoop, from the rear on the main hoop)
+    const alongOf = (g) => (g === "front" ? ["_front", "from the front"] : ["_rear", "from the rear"]);
+    const corner = (where, g, angle) => sides.forEach(([s, S]) => [["", angle], ["_down", "vertical"], ["_side", "from the side"], alongOf(g)].forEach(([k, K]) =>
+      add(where, "Top corner", S + ", " + K, { kind: g + "_corner" + k, side: s })));
+    // (the center: straight down, then along the car)
+    const center = (where, g) => [["", "vertical"], alongOf(g)].forEach(([k, K]) =>
+      add(where, "Center", K.charAt(0).toUpperCase() + K.slice(1), { kind: g + "_center" + k, side: "left" }));
+    add("Main hoop", "Across", "", { kind: "main_vertical", side: "left" });
+    center("Main hoop", "main");
+    corner("Main hoop", "main", "angled");
+    add("Front hoop", "Across", "", { kind: "front_vertical", side: "left" });
+    center("Front hoop", "front");
+    corner("Front hoop", "front", "FIA angle");
     sides.forEach(([s, S]) => add("Front hoop", "Side", S, { kind: "front_side", side: s }));
     sides.forEach(([s, S]) => add("A-pillar strike", "A-pillar", S, { kind: "a_pillar", side: s }));
     sides.forEach(([s, S]) => add("Side impact", "Main hoop", S, { kind: "main_side", side: s }));
@@ -12062,9 +12124,12 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     sides.forEach(([s, S]) => add("Side impact", "Tree", S, { kind: "tree", side: s }));
     sides.forEach(([s, S]) => [["side", "from the side"], ["45", "at 45°"], ["front", "from the front"]].forEach(([f, F]) =>
       add("Side impact", "Dash bar", S + ", " + F, { kind: "dash", side: s, from: f })));
+    if (loadTestHasStrut(cage)) sides.forEach(([s, S]) => [["front", "from the front"], ["side", "from the side"], ["top", "from the top"], ["bottom", "from the bottom"]].forEach(([f, F]) =>
+      add("Strut towers", S, F, { kind: "strut", side: s, from: f })));
     LOAD_TEST_FEET.forEach(([foot, name]) => {
       const froms = /^front/.test(foot) ? [["front", "from the front"], ["45", "at 45°"], ["side", "from the side"]]
         : /^backstay/.test(foot) ? [["front", "from the rear"], ["45", "at 45°"], ["side", "from the side"]] : [["side", "from the side"]];
+      froms.push(["bottom", "from the bottom"]);
       froms.forEach(([f, F]) => add("Feet", name, F, { kind: "foot", foot, from: f }));
     });
     return tests;
@@ -12127,8 +12192,11 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // The part's choices (state.loadTest) for a test's spec.
   function loadTestChoicesFor(spec) {
     const k = spec.kind;
-    if (/^(main|front)_(vertical|center|corner|side)$/.test(k) && k !== "main_side") { const [g, l] = k.split("_"); return { group: g, load: l, side: spec.side }; }
+    if (/^(main|front)_corner(_down|_side|_front|_rear)?$/.test(k)) return { group: k.split("_")[0], load: "corner", cornerPush: k.split("_")[2] || "angle", side: spec.side };
+    if (/^(main|front)_center(_front|_rear)?$/.test(k)) return { group: k.split("_")[0], load: "center", centerPush: k.split("_")[2] || "down", side: spec.side };
+    if (/^(main|front)_(vertical|center|side)$/.test(k) && k !== "main_side") { const [g, l] = k.split("_"); return { group: g, load: l, side: spec.side }; }
     if (k === "a_pillar") return { group: "a_pillar", side: spec.side };
+    if (k === "strut") return { group: "strut", side: spec.side, strutFrom: spec.from };
     if (k === "main_side") return { group: "side_impact", impact: "main", side: spec.side };
     if (k === "side_impact") return { group: "side_impact", impact: "door", side: spec.side };
     if (k === "tree") return { group: "side_impact", impact: "tree", side: spec.side };
@@ -12142,7 +12210,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const cage = run.cage, weightKg = loadTestWeightKg() || 1200, key = loadTestCageKey(run);
     // (A cage kept for comparison: each test run on it too, right after.)
     const kept = loadTestKept;
-    const tests = loadTestReportTests();
+    const tests = loadTestReportTests(cage);
     loadTestNumber(tests, 1);
     loadTestAllBusy = { i: 0, n: tests.length, tests, kept: !!kept };
     render();
@@ -12215,10 +12283,16 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const two = busy ? busy.kept : loadTestAllKept();
     const curName = (state.vehicle.name || "").trim() || "Current cage", keptName = two ? (loadTestKept.name || "Kept cage") : "";
     // A test picked: it alone listed (its section's title with it), the others hidden till it's clicked again.
-    const focus = !busy && state.loadTestAllFocus ? tests.find((t) => sameLoadTest(cur, t.spec)) : null;
+    // (While they run: only the test running, under its section's title -- the
+    // list, to click on, once they're all done.)
+    const focus = busy ? busy.tests[busy.i] : state.loadTestAllFocus ? tests.find((t) => sameLoadTest(cur, t.spec)) : null;
     return el("div", { class: "load-test-all" }, [
       busy ? el("p", { class: "load-test-all-running" }, ["Running test " + (busy.i + 1) + " of " + busy.n + (two ? ", on both cages" : "") + "…"])
         : el("p", { class: "load-test-muted" }, [focus ? "Click the test again to list all the tests." : "Click a test to see it on the model and its full result below."]),
+      busy ? el("div", { class: "load-test-all-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(busy.n), "aria-valuenow": String(busy.i) }, [
+        el("span", { style: "width:" + ((busy.i / Math.max(1, busy.n)) * 100).toFixed(1) + "%" }),
+      ]) : null,
+      busy ? el("p", { class: "load-test-muted" }, ["The results are listed here once all the tests are done."]) : null,
       two ? el("div", { class: "load-test-all-legend" }, [
         el("span", { class: "load-test-all-cage cage-current" }, [curName]),
         el("span", { class: "load-test-all-cage cage-kept" }, [keptName]),
@@ -12316,7 +12390,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     loadTestReportCancel = false;
     loadTestReportOverlay("Starting…");
     const cage = run.cage, weightKg = loadTestWeightKg() || 1200, w = Math.round(weightKg + 150);
-    const tests = loadTestReportTests();
+    const tests = loadTestReportTests(cage);
     let worker = null;
     try {
       const src = (document.querySelector('script[src^="stress.js"]') || {}).src || "stress.js";
@@ -12591,21 +12665,33 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       ? "Every test at its reference load. FIA test forces are based on the weight of the car."
       : "Choose where to apply the load on the cage and the intensity of the force applied. FIA test forces are based on the weight of the car."]));
     const rows = [];
-    rows.push(["Where", seg([["main", "Main hoop"], ["front", "Front hoop"], ["a_pillar", "A-pillar strike"], ["side_impact", "Side impact"], ["foot", "Feet"]], lt.group, "group")]);
+    // (Strut towers: only with a bar reaching them)
+    const hasStrut = loadTestHasStrut(loadTestRun && loadTestRun.cage && loadTestCageKey(loadTestRun) === loadTestCurrentCageKey ? loadTestRun.cage : null);
+    if (lt.group === "strut" && !hasStrut) lt.group = "main";
+    rows.push(["Where", seg([["main", "Main hoop"], ["front", "Front hoop"], ["a_pillar", "A-pillar strike"], ["side_impact", "Side impact"]].concat(hasStrut ? [["strut", "Strut towers"]] : [], [["foot", "Feet"]]), lt.group, "group")]);
     if (lt.group === "main" || lt.group === "front") {
-      rows.push(["Load", seg([["vertical", "Vertical"], ["center", "Center"], ["corner", "Top corner"]].concat(lt.group === "front" ? [["side", "Side"]] : []), lt.load, "load")]);
+      rows.push(["Load", seg([["vertical", "Across"], ["center", "Center"], ["corner", "Top corner"]].concat(lt.group === "front" ? [["side", "Side"]] : []), lt.load, "load")]);
       if (lt.load === "corner" || lt.load === "side") rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
+      // (along the car: from the front on the front hoop, from the rear on the main hoop)
+      const along = lt.group === "front" ? ["front", "From the front"] : ["rear", "From the rear"];
+      const cornerPush = ["angle", "down", "side", along[0]].includes(lt.cornerPush) ? lt.cornerPush : "angle";
+      const centerPush = ["down", along[0]].includes(lt.centerPush) ? lt.centerPush : "down";
+      if (lt.load === "corner") rows.push(["Push", seg([["angle", lt.group === "front" ? "FIA angle" : "Angled"], ["down", "Vertical"], ["side", "From the side"], along], cornerPush, "cornerPush")]);
+      if (lt.load === "center") rows.push(["Push", seg([["down", "Vertical"], along], centerPush, "centerPush")]);
     } else if (lt.group === "side_impact") {
       rows.push(["On", seg([["main", "Main hoop"], ["door", "Door bars"], ["tree", "Tree"], ["dash", "Dash bar"]], lt.impact || "door", "impact")]);
       rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
       if (lt.impact === "dash") rows.push(["From", seg([["side", "The side"], ["45", "45°"], ["front", "The front"]], lt.dashFrom || "side", "dashFrom")]);
     } else if (lt.group === "a_pillar") {
       rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
+    } else if (lt.group === "strut") {
+      rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
+      rows.push(["From", seg([["front", "The front"], ["side", "The side"], ["top", "The top"], ["bottom", "The bottom"]], lt.strutFrom || "front", "strutFrom")]);
     } else {
       rows.push(["Foot", seg(LOAD_TEST_FEET, lt.foot, "foot")]);
-      if (/^front/.test(lt.foot)) rows.push(["From", seg([["front", "The front"], ["45", "45°"], ["side", "The side"]], lt.from, "from")]);
-      else if (/^backstay/.test(lt.foot)) rows.push(["From", seg([["rear", "The rear"], ["45", "45°"], ["side", "The side"]], lt.from === "front" ? "rear" : lt.from, "from")]);
-      else rows.push(["From", el("span", { class: "load-test-muted" }, ["The side"])]);
+      if (/^front/.test(lt.foot)) rows.push(["From", seg([["front", "The front"], ["45", "45°"], ["side", "The side"], ["bottom", "The bottom"]], lt.from, "from")]);
+      else if (/^backstay/.test(lt.foot)) rows.push(["From", seg([["rear", "The rear"], ["45", "45°"], ["side", "The side"], ["bottom", "The bottom"]], lt.from === "front" ? "rear" : lt.from, "from")]);
+      else rows.push(["From", seg([["side", "The side"], ["bottom", "The bottom"]], lt.from === "bottom" ? "bottom" : "side", "from")]);
     }
     // (A rear foot's "from the rear" is spec.from "front"/"rear": both mean along the car.)
     if (lt.group === "foot" && /^backstay/.test(lt.foot) && lt.from === "rear") lt.from = "front";

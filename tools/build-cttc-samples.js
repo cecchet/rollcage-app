@@ -78,6 +78,11 @@ make("CTTC Roll cage B2.json", "CTTC roll cage B2", [
 make("CTTC Roll cage B3.json", "CTTC roll cage B3", [
   ...DRIVER_ONLY("rhd"),
   ["main_hoop_diagonals", "diag-right"], ["backstay_diagonals", "253-20"], ["roof_bars", "none"], ...corners(["front_left", "front_right", "rear_left", "rear_right"]),
-  ["a_pillar_reinforcement", "none"], ...NO_OPTIONAL,
+  // (No roof bars: 253-15 on each side, A.3.5 option 3 -- one continuous bar.)
+  // (with its side gussets where it meets the door bars: not required for
+  // roll cage B, but the FIA's rule, and what the safety score asks for)
+  ["a_pillar_reinforcement", "continuous"], ["gusset_design__a_pillar_side_left__design", "taco"], ["gusset_design__a_pillar_side_right__design", "taco"],
+  ...["left", "right"].flatMap((s) => [["s", "10"], ["la", "60"], ["lb", "60"], ["thickness", "3"]].map(([k, v]) => ["a_pillar_side_gusset__a_pillar_side_" + s + "__" + k, { value: v, unit: "mm" }])),
+  ...NO_OPTIONAL,
 ], B_PRIMARY);
 console.log("done");

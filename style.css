@@ -275,6 +275,8 @@ body.load-test-comparing .cage-viewer-panel:has(.cage-viewer-container.load-test
 .load-test-all-num { color: var(--muted); }
 /* running: the test being run in red, those still to run dimmed */
 .load-test-all-running { color: var(--fail); font-weight: 600; margin: 4px 0; }
+.load-test-all-progress { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; margin: 4px 0 6px; }
+.load-test-all-progress > span { display: block; height: 100%; background: var(--fail); transition: width 0.3s; }
 .load-test-all-item.running { border-color: var(--fail); background: var(--fail-bg); color: var(--fail); font-weight: 600; cursor: default; }
 .load-test-all-item.pending { opacity: 0.5; cursor: default; }
 div.load-test-all-item:not(.running):not(.pending) { cursor: default; }

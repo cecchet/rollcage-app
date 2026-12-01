@@ -347,6 +347,11 @@
         { id: "253-2", row: "fia", label: "253-2: Two lateral rollbars", detail: "2 full lateral rollbars + 2 transverse members + 2 backstays + 6 mounting feet", diagram: "253-2", outcome: "pass" },
         { id: "253-3", row: "fia", label: "253-3: Main rollbar + two lateral half rollbars", detail: "Main rollbar + 2 lateral half rollbars + 1 transverse member + 2 backstays + 6 mounting feet (the most common)", diagram: "253-3", outcome: "pass" },
         { id: "half-rollcage", row: "half", label: "Half rollcage / Rollbar only", detail: "Main rollbar + 2 backstays, nothing in front: no roof, door or windscreen pillar bars", diagram: "half-rollcage", outcome: "fail" },
+        // A halo cage: the roof a U -- the windshield transverse bar and the 2
+        // roof rails bent in one -- welded to the main rollbar at the rear,
+        // with the 2 front pillars welded under its front corners. Banned:
+        // modeled so such cages can be assessed (a large negative score).
+        { id: "halo", row: "other", label: "Halo cage", detail: "Main rollbar + a halo (a U over the roof: the windshield transverse bar and the 2 roof rails, welded to the main rollbar at the rear) on 2 front pillars welded under its front corners + 2 backstays + 6 mounting feet. A banned design.", diagram: "halo", note: "Halo cages are banned: the front pillars are only welded under the halo's corners, so the front of the cage has no continuous hoop.", outcome: "fail" },
         { id: "none", row: "other", label: "Custom design", outcome: "fail" },
       ],
       tubing: null,
@@ -461,7 +466,7 @@
       // answered yes.
       showIf: { any: [
         { id: "main_rollbar_present", equals: "yes" },
-        { id: "main_structure_layout", in: ["253-1", "253-2", "253-3"] },
+        { id: "main_structure_layout", in: ["253-1", "253-2", "253-3", "halo"] },
       ] },
       evaluationType: "choice",
       // Like 253-9/253-12, which physical leg of the X is fabricated
@@ -550,7 +555,7 @@
       category: "Welds",
       requirement: "recommended", reference: "", description: "",
       showIf: { any: [
-        { id: "main_structure_layout", in: ["253-1", "253-2", "253-3"] },
+        { id: "main_structure_layout", in: ["253-1", "253-2", "253-3", "halo"] },
         { id: "transverse_member_253_3", equals: "yes" },
         { id: "transverse_members_253_1", in: ["3-bars", "halo"] },
       ] },
@@ -1060,7 +1065,7 @@
     // one per side. Optional (not an FIA-required junction), so "None" is a
     // legitimate final answer here rather than a blank still to verify.
     // Same main-rollbar-exists gate as main_hoop_diagonals' own showIf.
-    if (getAnswer("main_rollbar_present").value === "yes" || ["253-1", "253-2", "253-3"].indexOf(layout) !== -1) {
+    if (getAnswer("main_rollbar_present").value === "yes" || ["253-1", "253-2", "253-3", "halo"].indexOf(layout) !== -1) {
       rows.push(
         { id: "b_pillar_left", label: "B-pillar gusset - left", optional: true },
         { id: "b_pillar_right", label: "B-pillar gusset - right", optional: true }
@@ -1234,6 +1239,8 @@
     return [
       opt("no", "dash", "OEM dash bar"),
       opt("yes", "dash", "253-29: Dash bar"),
+      // (the cage not tied to any dash bar: a Frog Safety score penalty)
+      opt("none", "dash", "None: the cage isn't tied to a dash bar", "fail"),
       opt(x(1), "x", "Transverse X, configuration 1"),
       opt(x(2), "x", "Transverse X, configuration 2"),
       opt("oem-" + x(1), "oem-x", "OEM dash bar + transverse X, configuration 1"),
@@ -4151,14 +4158,19 @@
         return v === "single-front-" + drv ? pass("Option 2: one roof bar from the front corner on the driver's side, with gussets in the other two corners (see Part 7) (" + CTTC_REF + ".3.5).")
           : fail("A single roof bar starts at the front corner on the driver's side (" + drv + ") (" + CTTC_REF + ".3.5).");
       }
-      if (v === "none") return pass("Option 3: no roof bars, with a gusset in each of the four top corners (see Part 7) (" + CTTC_REF + ".3.5).");
+      if (v === "none") return pass("Option 3: no roof bars, with a gusset in each of the four top corners (see Part 7) and the 253-15 windscreen pillar reinforcement on each side (" + CTTC_REF + ".3.5).");
       return warn("Not one of roll cage B's roof designs (a 253-12 X, one roof bar with 2 corner gussets, or 4 corner gussets) -- ask the Chief of Tech (" + CTTC_REF + ".3.5).");
     },
     door_bars_left: cttcDoorBar("left"),
     door_bars_right: cttcDoorBar("right"),
-    a_pillar_reinforcement: (v) => {
+    a_pillar_reinforcement: (v, ctx, g) => {
       const cage = cttcCage();
-      if (cage === "B") return v === "none" ? pass("Not required for roll cage B (" + CTTC_REF + ".3).") : null;
+      // Roll cage B: only without roof bars (A.3 item 4, A.3.5 option 3).
+      if (cage === "B") {
+        const roof = g ? g("roof_bars").value : "";
+        if (roof === "none") return v === "none" ? fail("Roll cage B without roof bars requires the 253-15 windscreen pillar reinforcement on each side (" + CTTC_REF + ".3.5, option 3).") : null;
+        return v === "none" ? pass("Not required for roll cage B with roof bars (" + CTTC_REF + ".3).") : null;
+      }
       if (v === "none") return cage === "fia"
         ? warn("FIA designs need proper A-pillar support on both sides (253-15) to count as roll cage A (" + CTTC_REF + ".1.3) -- check the class accepts it without.")
         : fail("Roll cage A requires the 253-15 windscreen pillar reinforcement on both sides (" + CTTC_REF + ".2.3.2).");
@@ -4167,9 +4179,10 @@
   };
   // Gussets: roll cage A requires those on 253-7, 253-9, 253-12 and 253-15;
   // roll cage B only the 253-9 ones; 253-21's are recommended, never
-  // required (A.5) -- the rest become optional rows.
+  // required (A.5) -- the rest become optional rows. Gussets to the car's
+  // own A- and B-pillars aren't in A.5 at all: optional for every cage.
   function cttcGussetOptional(rowId) {
-    if (/^backstay_diag_/.test(rowId)) return true;
+    if (/^backstay_diag_|^[ab]_pillar_(left|right)$/.test(rowId)) return true;
     if (cttcCage() !== "B") return false;
     return /^(main_hoop_diag_|roof_(left|right|front|rear)$|a_pillar_side_|a_pillar_2pc_)/.test(rowId);
   }
@@ -4279,7 +4292,8 @@
         label: "New Construction",
         reference: CTTC_REF,
         note: "Climb to the Clouds accepts roll cage A (an FIA style rally cage), roll cage B (a lighter cage) and, in some classes, an FIA homologated cage run as designed: the class picked says which.",
-        elements: insertElements(patchElements(FIA_253_DOCUMENT_BASE, {
+        // (the common tail patched too: the gusset table is in it)
+        elements: insertElements(patchElements(FIA_253_DOCUMENT_BASE.concat(FIA_253_COMMON_TAIL), {
           homologation_route: { reference: CTTC_REF + ".1.1-A.1.3" },
           main_structure_layout: { reference: CTTC_REF + ".2.2, A.3.2" },
           main_hoop_diagonals: { reference: CTTC_REF + ".2.3.1, A.3.3", optionOverrides: { "diag-left": { outcome: "pass" }, "diag-right": { outcome: "pass" } } },
@@ -4305,7 +4319,7 @@
             reference: CTTC_REF + ".5",
             rows: (g) => gussetJunctionRows(g).map((r) => (cttcGussetOptional(r.id) ? Object.assign({}, r, { optional: true }) : r)),
           },
-        }).concat(FIA_253_COMMON_TAIL), CTTC_EXTRA_ELEMENTS)
+        }), CTTC_EXTRA_ELEMENTS)
           .map((el) => (CTTC_RULE_HOOKS[el.id] ? Object.assign({}, el, { byDate: CTTC_RULE_HOOKS[el.id] }) : el)),
         checks: CTTC_CHECKS,
       },
@@ -4524,7 +4538,7 @@
   // user. helpers.mainHoopTopCornerSupported(side, getAnswer) comes from
   // the app (true / false / null).
   const val = (getAnswer, id) => getAnswer(id).value;
-  const FULL_CAGES = ["253-1", "253-2", "253-3"];
+  const FULL_CAGES = ["253-1", "253-2", "253-3", "halo"];
   const DOOR_BAR_DESIGNS = ["253-9-intersection-1", "253-9-intersection-2", "253-9-bent", "253-9-bent-2", "253-10", "253-11", "253-8", "nascar"];
   const SIDES = ["left", "right"];
   // A full cage yes, a rollbar-only cage no; "Other design" is left to the user.

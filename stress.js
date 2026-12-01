@@ -689,7 +689,10 @@
     // (And one ahead of the front feet -- the transverse bars or a 253-25
     // reaching the strut tower: welded to a plate there, like a foot.)
     const frontX = feet.length ? Math.min(...feet.map((f) => f.min[0])) : -Infinity;
-    nodes.forEach((p, n) => { if (p[0] < frontX - 50 && used.get(n) === 1 && endCount.get(n)) fixed.add(n); });
+    // (those, the strut towers', for a strut tower impact)
+    const strutNodes = [];
+    // (a tip: every tube there ends there -- one, or a 253-25's upper and lower bars meeting on the tower)
+    nodes.forEach((p, n) => { if (p[0] < frontX - 50 && endCount.get(n) && endCount.get(n) === used.get(n)) { fixed.add(n); strutNodes.push(n); } });
     // Each foot's nodes, by its row (feet[i].row), for a foot impact.
     const footNodes = {};
     feet.forEach((f) => {
@@ -711,7 +714,7 @@
       }
     }
     const loose = [...new Set(elems.filter((e) => !reached[e.n1]).map((e) => bars[e.bar].file))];
-    return { nodes, elems: elems.filter((e) => reached[e.n1]), bars, fixed: [...fixed], footNodes, loose };
+    return { nodes, elems: elems.filter((e) => reached[e.n1]), bars, fixed: [...fixed], footNodes, strutNodes, loose };
   }
 
   // Closest points between segments ab and cd: { s, t, p, q, d }.
@@ -1617,10 +1620,13 @@
   //  - main_corner / front_corner: a 450 x 250 mm plate on the hoop's top
   //    corner, tilted 5 deg along the car and 25 deg outward (the FIA's
   //    front rollbar test; on the main hoop, the same test tilted rearward).
+  //    _down: the same plate flat, pushed straight down on the corner;
+  //    _side: upright, pushed in from the side on the corner; _front / _rear:
+  //    upright, its long side across, pushed along the car on the corner.
   //  - main_side / front_side: horizontally on the hoop's upright, 550 mm
   //    above its foot (the FIA's main rollbar side test).
   //  - main_center / front_center: a 250 x 250 mm plate pushed straight
-  //    down on the middle of the hoop's top.
+  //    down on the middle of the hoop's top (_front / _rear: upright, along the car).
   //  - a_pillar: the middle of the A-pillar (the front hoop's windshield
   //    lateral, from its top corner down to where the leg goes upright)
   //    struck from the front.
@@ -1630,7 +1636,10 @@
   //  - side_impact: a vertical bar pushed in on the door bars where they
   //    cross, from the sill bar to the top door bar.
   //  - foot: one mounting foot pushed in (that foot no longer fixed): from
-  //    the front/rear, the side or 45 deg between them (spec.from).
+  //    the front/rear, the side or 45 deg between them, or up from the bottom (spec.from).
+  //  - strut: one side's strut tower, where a 253-25 or the transverse dash
+  //    bars reach it (no longer fixed), pushed from the front, the side
+  //    (inward), the top (down) or the bottom (up) (spec.from).
   // Left is low y in this model; "inward" is toward the car's center.
   // opts: { weightKg, mainHoop(file), frontHoop(file), doorBar(file), dashBar(file),
   // pillarGusset: { left, right } }. A side whose A-pillar tube is gusseted
@@ -1641,9 +1650,21 @@
   const TESTS = {
     main_vertical: { factor: 7.5, limit: 50, fia: true },
     main_corner: { factor: 3.5, limit: 100, fia: false },
+    main_corner_down: { factor: 3.5, limit: 100, fia: false },
+    main_corner_side: { factor: 3.5, limit: 100, fia: false },
+    main_corner_front: { factor: 3.5, limit: 100, fia: false },
+    main_corner_rear: { factor: 3.5, limit: 100, fia: false },
+    main_center_front: { factor: 3.5, limit: 100, fia: false },
+    main_center_rear: { factor: 3.5, limit: 100, fia: false },
     main_side: { factor: 3.5, limit: 50, fia: true },
     front_vertical: { factor: 7.5, limit: 50, fia: false },
     front_corner: { factor: 3.5, limit: 100, fia: true },
+    front_corner_down: { factor: 3.5, limit: 100, fia: false },
+    front_corner_side: { factor: 3.5, limit: 100, fia: false },
+    front_corner_front: { factor: 3.5, limit: 100, fia: false },
+    front_corner_rear: { factor: 3.5, limit: 100, fia: false },
+    front_center_front: { factor: 3.5, limit: 100, fia: false },
+    front_center_rear: { factor: 3.5, limit: 100, fia: false },
     front_side: { factor: 3.5, limit: 50, fia: false },
     main_center: { factor: 3.5, limit: 100, fia: false },
     front_center: { factor: 3.5, limit: 100, fia: false },
@@ -1652,6 +1673,7 @@
     side_impact: { factor: 3.5, limit: 50, fia: false },
     tree: { factor: 3.5, limit: 50, fia: false },
     foot: { factor: 3.5, limit: 50, fia: false },
+    strut: { factor: 3.5, limit: 50, fia: false },
   };
   const FEET = ["front_left", "front_right", "main_hoop_left", "main_hoop_right", "backstay_left", "backstay_right"];
   const deg = Math.PI / 180;
@@ -1699,6 +1721,16 @@
 
     // A plate (axes a, b; half sizes) pushed along dir onto the highest
     // points under it, centered on point c.
+    // (The same, set on point c itself: what's under the plate that far out along
+    // dir or further -- the corner, not a rail rising a few mm behind it.)
+    // (Only what's within 8 cm of c along the push: pushed along the car on the
+    // main hoop, not the front hoop in line ahead of it.)
+    const plateAt = (c, a, b, halfA, halfB) => {
+      const under = live.filter((n) => { const v = sub(nodes[n], c); return Math.abs(dot(v, a)) <= halfA && Math.abs(dot(v, b)) <= halfB && Math.abs(dot(v, dir)) <= 80; });
+      const h = dot(c, dir);
+      contacts = under.filter((n) => dot(nodes[n], dir) <= h + 30);
+      stamp = { center: sub(c, mul(dir, R + 20)), a, b, halfA, halfB };
+    };
     const plateOn = (c, a, b, halfA, halfB) => {
       const under = live.filter((n) => { const v = sub(nodes[n], c); return Math.abs(dot(v, a)) <= halfA && Math.abs(dot(v, b)) <= halfB; });
       if (!under.length) return;
@@ -1801,15 +1833,22 @@
       const t = [...topSet];
       const zTop = Math.max(...t.map((n) => nodes[n][2]));
       t.sort((a, b) => Math.abs(nodes[a][1] - ym) - Math.abs(nodes[b][1] - ym));
+      // (_front / _rear: along the car on the top's middle, the 250 x 250 mm plate upright)
+      const along = /_front$/.test(spec.kind) ? 1 : /_rear$/.test(spec.kind) ? -1 : 0;
+      if (along) {
+        dir = [along, 0, 0];
+        plateAt(nodes[t[0]], [0, 1, 0], [0, 0, 1], 125, 125);
+        return;
+      }
       dir = [0, 0, -1];
       plateOn([nodes[t[0]][0], ym, zTop], [0, 1, 0], [1, 0, 0], 125, 125);
     };
 
-    if (spec.kind === "main_center") {
+    if (/^main_center(_front|_rear)?$/.test(spec.kind)) {
       const zTop = Math.max(...hoop.map((n) => nodes[n][2]));
       const ys = hoop.map((n) => nodes[n][1]);
       centerPlate(hoop.filter((n) => nodes[n][2] >= zTop - 30), Math.min(...ys), Math.max(...ys));
-    } else if (spec.kind === "front_center") {
+    } else if (/^front_center(_front|_rear)?$/.test(spec.kind)) {
       if (!hasFrontHoop) return { error: "This cage has no front hoop." };
       const cl = frontCorner(true), cr = frontCorner(false);
       if (cl == null || cr == null) return { error: "No front hoop top on the cage as drawn." };
@@ -1862,20 +1901,40 @@
       const cl = frontCorner(true), cr = frontCorner(false);
       if (cl == null || cr == null) return { error: "No front hoop top on the cage as drawn." };
       topPlate((nodes[cl][0] + nodes[cr][0]) / 2, Math.min(nodes[cl][1], nodes[cr][1]), Math.max(nodes[cl][1], nodes[cr][1]));
-    } else if (spec.kind === "front_corner") {
-      if (!hasFrontHoop) return { error: "This cage has no front hoop." };
-      const c = frontCorner(left);
-      if (c == null) return { error: "No front hoop top on the cage as drawn." };
-      // (The plate's long axis toward the front and down 5 deg, its short one outward and down 25 deg.)
-      dir = norm([s5 * c25, s * c5 * s25, -c5 * c25]);
-      plateOn(nodes[c], norm([-c5, 0, -s5]), norm([0, -s * c25, -s25]), 225, 125);
-    } else if (spec.kind === "main_corner") {
-      const side = hoop.filter(onSide);
-      side.sort((a, b) => (nodes[b][2] + 0.5 * outward(b)) - (nodes[a][2] + 0.5 * outward(a)));
-      if (!side.length) return { error: "No main hoop top on the cage as drawn." };
-      // (Mirrored along the car: the long axis toward the rear and down 5 deg.)
-      dir = norm([-s5 * c25, s * c5 * s25, -c5 * c25]);
-      plateOn(nodes[side[0]], norm([c5, 0, -s5]), norm([0, -s * c25, -s25]), 225, 125);
+    } else if (/^(front|main)_corner(_down|_side|_front|_rear)?$/.test(spec.kind)) {
+      const front = /^front/.test(spec.kind);
+      let c;
+      if (front) {
+        if (!hasFrontHoop) return { error: "This cage has no front hoop." };
+        c = frontCorner(left);
+        if (c == null) return { error: "No front hoop top on the cage as drawn." };
+      } else {
+        const side = hoop.filter(onSide);
+        side.sort((a, b) => (nodes[b][2] + 0.5 * outward(b)) - (nodes[a][2] + 0.5 * outward(a)));
+        if (!side.length) return { error: "No main hoop top on the cage as drawn." };
+        c = side[0];
+      }
+      if (/_down$/.test(spec.kind)) {
+        // Straight down on the corner: the same 450 x 250 mm plate, flat, its long side along the car.
+        dir = [0, 0, -1];
+        plateAt(nodes[c], [1, 0, 0], [0, 1, 0], 225, 125);
+      } else if (/_side$/.test(spec.kind)) {
+        // In from the side on the corner: the plate upright, its long side along the car.
+        dir = [0, s, 0];
+        plateAt(nodes[c], [1, 0, 0], [0, 0, 1], 225, 125);
+      } else if (/_(front|rear)$/.test(spec.kind)) {
+        // Along the car on the corner (from the front: toward the rear, +x): the plate upright, its long side across.
+        dir = [/_front$/.test(spec.kind) ? 1 : -1, 0, 0];
+        plateAt(nodes[c], [0, 1, 0], [0, 0, 1], 225, 125);
+      } else if (front) {
+        // (The plate's long axis toward the front and down 5 deg, its short one outward and down 25 deg.)
+        dir = norm([s5 * c25, s * c5 * s25, -c5 * c25]);
+        plateOn(nodes[c], norm([-c5, 0, -s5]), norm([0, -s * c25, -s25]), 225, 125);
+      } else {
+        // (Mirrored along the car: the long axis toward the rear and down 5 deg.)
+        dir = norm([-s5 * c25, s * c5 * s25, -c5 * c25]);
+        plateOn(nodes[c], norm([c5, 0, -s5]), norm([0, -s * c25, -s25]), 225, 125);
+      }
     } else if (spec.kind === "main_side") {
       uprightPush(hoop);
     } else if (spec.kind === "front_side") {
@@ -1923,6 +1982,19 @@
       contacts = plane.filter((n) => outward(n) >= out - 40);
       pending = plane.filter((n) => outward(n) < out - 40 && out - outward(n) <= 250).map((n) => [n, out - outward(n)]);
       stamp = { center: [xc, yMid - s * (out + R + 20), (zSill + zTop) / 2], a: [0, 0, 1], b: [1, 0, 0], halfA: (zTop - zSill) / 2 + 60, halfB: tree ? 60 : 50 };
+    } else if (spec.kind === "strut") {
+      // The tube ends on this side's strut tower: welded to it, all pushed together.
+      const sn = (frame.strutNodes || []).filter(onSide);
+      if (!sn.length) return { error: "No bar reaches the strut tower on this side (a 253-25 or transverse dash bars) on the cage as drawn." };
+      dir = spec.from === "side" ? [0, s, 0] : spec.from === "top" ? [0, 0, -1] : spec.from === "bottom" ? [0, 0, 1] : [1, 0, 0];
+      const gone = new Set(sn);
+      fixed = frame.fixed.filter((n) => !gone.has(n));
+      rotFixed = sn;
+      contacts = sn;
+      bonded = true;
+      const c = mean(sn.map((n) => nodes[n]));
+      const a = Math.abs(dir[2]) > 0.5 ? [1, 0, 0] : [0, 0, 1], b = norm(cross(dir, a));
+      stamp = { center: sub(c, mul(dir, R + 20)), a, b, halfA: 100, halfB: 100 };
     } else if (spec.kind === "foot") {
       const row = spec.foot;
       const fn = frame.footNodes[row] || [];
@@ -1930,7 +2002,7 @@
       const footLeft = /_left$/.test(row), fs = footLeft ? 1 : -1;
       const along = /^front/.test(row) ? [1, 0, 0] : /^backstay/.test(row) ? [-1, 0, 0] : null;
       const inward = [0, fs, 0];
-      dir = !along || spec.from === "side" ? inward : spec.from === "45" ? norm(add(along, inward)) : along;
+      dir = spec.from === "bottom" ? [0, 0, 1] : !along || spec.from === "side" ? inward : spec.from === "45" ? norm(add(along, inward)) : along;
       const gone = new Set(fn);
       fixed = frame.fixed.filter((n) => !gone.has(n));
       rotFixed = fn;
@@ -1939,7 +2011,7 @@
       // it -- welded to the plate, so pushed with it, pulling or pushing)
       bonded = true;
       const c = mean(fn.map((n) => nodes[n]));
-      const a = [0, 0, 1], b = norm(cross(dir, a));
+      const a = Math.abs(dir[2]) > 0.5 ? [1, 0, 0] : [0, 0, 1], b = norm(cross(dir, a));
       stamp = { center: sub(c, mul(dir, R + 20)), a, b, halfA: 100, halfB: 100 };
     }
     if (!contacts.length || !stamp) return { error: "No place to apply this load on the cage as drawn." };
@@ -2056,7 +2128,7 @@
   // Which files are which, by default (app.js can pass its own).
   const DEFAULT_FILES = {
     mainHoop: (file) => /^Main rollbar/.test(file),
-    frontHoop: (file) => /^Front (left|right) lateral/.test(file),
+    frontHoop: (file) => /^Front (left|right) lateral|^Halo (pillar )?(left|right)/.test(file),
     doorBar: (file) => /door bar|^Nascar/i.test(file),
     dashBar: (file) => /dash bar|^Transverse bar/i.test(file),
     // (the dash bar itself, without the transverse bars)
