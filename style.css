@@ -263,7 +263,19 @@ body.load-test-comparing .cage-viewer-panel:has(.cage-viewer-container.load-test
 .load-test-tubing-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
 .load-test-tubing-cage { margin: 4px 0 2px; }
 .load-test-tubing-name { font-weight: 600; margin: 4px 0 2px; }
-.load-test-tubing-item { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+.load-test-tubing-item { display: flex; align-items: center; gap: 8px; margin: 2px 0; flex-wrap: wrap; }
+/* Another tubing to test with (Part 9 only). */
+.load-test-tubing-try { padding: 1px 8px; font-size: 0.8rem; }
+.load-test-tubing-item.overridden > span:nth-child(2) { color: var(--ink); }
+.load-test-tubing-item.overridden s { color: var(--muted); }
+.load-test-tubing-edit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px 32px; font-size: 0.85rem; }
+.load-test-tubing-edit input { width: 5.5em; }
+/* Add a new test: its name and "Add to the test library", set apart. The buttons starting an action (running the tests, adding one): green. */
+.load-test-add-box { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 14px 0 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--info-bg); }
+.load-test-add-box .load-test-row-label { min-width: 0; }
+.btn.load-test-go { background: #16a34a; border-color: #16a34a; color: #fff; font-weight: 600; }
+.btn.load-test-go:hover:not(:disabled) { background: #15803d; border-color: #15803d; }
+.btn.load-test-go:disabled { background: #4b5563; border-color: #4b5563; color: #d1d5db; }
 .load-test-tubing-swatch { width: 26px; height: 8px; border-radius: 4px; flex: none; box-shadow: 0 0 0 1px rgba(127, 127, 127, 0.55); }
 /* Part 9, all simulations: by "Where" in collapsible sections, a test a line. */
 .load-test-all { margin: 8px 0; flex-basis: 100%; }

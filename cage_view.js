@@ -3143,14 +3143,46 @@
       // The gussets (spec.gussets: { file, positions } in mm), in grey: each
       // moves with the nearest point of the cage (where it's welded).
       const GUSSET_COLOR = 0x6f7b8b;
-      const gussetMeshes = (spec.gussets || []).map((g) => {
+      // (a junction gusset rebuilt on the load test's tubes, spec.gussetTris
+      // { file: [J, A, B] } mm: a plate 6 mm thick, each corner moving with
+      // the tube point nearest it)
+      const nearestPoint = (q) => {
+        let best = null, bd = Infinity;
+        curves.forEach((c, ci) => c.base.forEach((b, k) => { const d = (b[0] - q[0]) ** 2 + (b[1] - q[1]) ** 2 + (b[2] - q[2]) ** 2; if (d < bd) { bd = d; best = [ci, k]; } }));
+        return best;
+      };
+      const triGussets = [];
+      Object.entries(spec.gussetTris || {}).forEach(([file, tri]) => {
+        const [J, A, B] = tri.map((q) => new THREE.Vector3(q[0], q[1], q[2]));
+        const nrmv = new THREE.Vector3().crossVectors(A.clone().sub(J), B.clone().sub(J)).normalize().multiplyScalar(3);
+        const corners = [J, A, B];
+        const top = corners.map((q) => q.clone().add(nrmv)), bot = corners.map((q) => q.clone().sub(nrmv));
+        // (both faces and the 3 edges, as triangles; each vertex: which corner it belongs to)
+        const faces = [[top[0], top[1], top[2]], [bot[0], bot[2], bot[1]]];
+        [[0, 1], [1, 2], [2, 0]].forEach(([i, j]) => { faces.push([top[i], bot[i], bot[j]], [top[i], bot[j], top[j]]); });
+        const owner = (q) => corners.reduce((bi, c, i) => (q.distanceTo(c) < q.distanceTo(corners[bi]) ? i : bi), 0);
+        const verts = faces.flat();
+        const base = new Float32Array(verts.length * 3), who = verts.map(owner);
+        verts.forEach((q, i) => { base[i * 3] = q.x / 10; base[i * 3 + 1] = q.y / 10; base[i * 3 + 2] = q.z / 10; });
+        const gg = new THREE.BufferGeometry();
+        gg.setAttribute("position", new THREE.BufferAttribute(base.slice(), 3));
+        gg.computeVertexNormals();
+        const mesh = new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ color: GUSSET_COLOR, side: THREE.DoubleSide }));
+        mesh.userData = { file, base, who, at: corners.map((q) => nearestPoint([q.x, q.y, q.z])) };
+        group.add(mesh);
+        triGussets.push(mesh);
+      });
+      const gussetMeshes = (spec.gussets || []).filter((g) => !(spec.gussetTris && spec.gussetTris[g.file])).map((g) => {
         const gg = new THREE.BufferGeometry();
         const p = new Float32Array(g.positions.length);
         let cx = 0, cy = 0, cz = 0;
         const n = g.positions.length / 3;
+        // (moved with its tubes as the load test has them: spec.gussetOffsets, mm)
+        const off = (spec.gussetOffsets && spec.gussetOffsets[g.file]) || [0, 0, 0];
         for (let i = 0; i < g.positions.length; i += 3) {
-          p[i] = g.positions[i] / 10; p[i + 1] = g.positions[i + 1] / 10; p[i + 2] = g.positions[i + 2] / 10;
-          cx += g.positions[i]; cy += g.positions[i + 1]; cz += g.positions[i + 2];
+          const x = g.positions[i] + off[0], y = g.positions[i + 1] + off[1], z = g.positions[i + 2] + off[2];
+          p[i] = x / 10; p[i + 1] = y / 10; p[i + 2] = z / 10;
+          cx += x; cy += y; cz += z;
         }
         cx /= n || 1; cy /= n || 1; cz /= n || 1;
         gg.setAttribute("position", new THREE.BufferAttribute(p, 3));
@@ -3254,6 +3286,23 @@
         });
         colAttr.needsUpdate = true;
       }
+      // A tube's end meeting another tube's end, in line (a bent tube drawn as
+      // straight runs): both end rings in one plane, square to the mean of
+      // their 2 directions (a miter) -- square to its own, each leaves a
+      // wedge-shaped gap on the outside of the bend, a notch.
+      // miter[ci] = [at its start, at its end]: { oi, ok } -- the other curve and its end there.
+      const near = (a, b) => Math.abs(a[0] - b[0]) < 6 && Math.abs(a[1] - b[1]) < 6 && Math.abs(a[2] - b[2]) < 6;
+      const miter = curves.map((c, ci) => [0, c.base.length - 1].map((k) => {
+        for (let oi = 0; oi < curves.length; oi++) {
+          if (oi === ci || Math.abs(curves[oi].r - c.r) > 1 || curves[oi].base.length < 2) continue;
+          const ob = curves[oi].base, ok = near(ob[0], c.base[k]) ? 0 : near(ob[ob.length - 1], c.base[k]) ? ob.length - 1 : -1;
+          if (ok >= 0) return { oi, ok };
+        }
+        return null;
+      }));
+      const tmp = new THREE.Vector3();
+      // A curve's point k where it is now (deflection times s).
+      const at = (ci, k, s, fr) => { const c = curves[ci], d = (fr ? fr.disp[ci] : c.disp)[k]; return [(c.base[k][0] + s * d[0]) / 10, (c.base[k][1] + s * d[1]) / 10, (c.base[k][2] + s * d[2]) / 10]; };
       // The tubes where they are (at a recorded step, or the final state), deflection times s.
       function place(s, fr) {
         let v = 0;
@@ -3263,13 +3312,34 @@
           for (let k = 0; k < n; k++) {
             const p0 = pcur[Math.max(0, k - 1)], p1 = pcur[Math.min(n - 1, k + 1)];
             tan.set(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]).normalize();
-            ref.set(0, 0, 1);
-            if (Math.abs(tan.z) > 0.9) ref.set(1, 0, 0);
-            nrm.crossVectors(ref, tan).normalize();
+            // (an end in line with another tube's end: square to their mean direction --
+            // the same plane, and the same ring, as that tube's end there)
+            const m = k === 0 ? miter[ci][0] : k === n - 1 ? miter[ci][1] : null;
+            if (m) {
+              const on = curves[m.oi].base.length, q0 = at(m.oi, m.ok, s, fr), q1 = at(m.oi, m.ok === 0 ? 1 : on - 2, s, fr);
+              // (the other tube's direction away from the joint, turned to run the same way as this one)
+              tmp.set(q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]).normalize();
+              if (k === 0) tmp.negate();
+              // (each tube keeps its own direction -- flipped, its ring would twist against the
+              // one before it; the 2 end rings lie on the same circle either way)
+              tan.add(tmp).normalize();
+            }
+            // (Each ring turned as little as possible from the one before --
+            // its normal carried along the tube: a fixed reference axis, swapped
+            // where the tube runs near it, turns a ring by 90 degrees at once
+            // and twists the tube there, a notch.)
+            const carried = k > 0 ? nrm.clone().addScaledVector(tan, -nrm.dot(tan)) : null;
+            if (carried && carried.lengthSq() > 1e-6) nrm.copy(carried).normalize();
+            else {
+              ref.set(0, 0, 1);
+              if (Math.abs(tan.z) > 0.9) ref.set(1, 0, 0);
+              nrm.crossVectors(ref, tan).normalize();
+            }
             bin.crossVectors(tan, nrm);
+            const cx = pcur[k][0], cy = pcur[k][1], cz = pcur[k][2];
             for (let j = 0; j < RAD; j++) {
               const ang = (j / RAD) * Math.PI * 2, ca = Math.cos(ang) * r, sa = Math.sin(ang) * r;
-              posAttr.setXYZ(v++, pcur[k][0] + nrm.x * ca + bin.x * sa, pcur[k][1] + nrm.y * ca + bin.y * sa, pcur[k][2] + nrm.z * ca + bin.z * sa);
+              posAttr.setXYZ(v++, cx + nrm.x * ca + bin.x * sa, cy + nrm.y * ca + bin.y * sa, cz + nrm.z * ca + bin.z * sa);
             }
           }
         });
@@ -3282,6 +3352,13 @@
           }
           mm.visible = !fr || i < fr.marks;
           mm.position.set((m.base[0] + s * d[0]) / 10, (m.base[1] + s * d[1]) / 10, (m.base[2] + s * d[2]) / 10);
+        });
+        triGussets.forEach((gm) => {
+          const { base, who, at } = gm.userData, pa = gm.geometry.attributes.position;
+          const ds = at.map((a) => (a ? (fr ? fr.disp[a[0]] : curves[a[0]].disp)[a[1]] : [0, 0, 0]));
+          for (let i = 0; i < who.length; i++) { const d = ds[who[i]]; pa.setXYZ(i, base[i * 3] + (s * d[0]) / 10, base[i * 3 + 1] + (s * d[1]) / 10, base[i * 3 + 2] + (s * d[2]) / 10); }
+          pa.needsUpdate = true;
+          gm.geometry.computeVertexNormals();
         });
         gussetMeshes.forEach((gm) => {
           const at = gm.userData.at;
@@ -3314,7 +3391,11 @@
           if (spec.main) stressAnim.notify(k, frames);
         };
         update();
-      } else place(scale);
+      } else {
+        // (no recorded steps -- a test being set up: still in its tubing colors)
+        colorize(null);
+        place(scale);
+      }
       return { group, update, pick };
   }
   // The load test's animation, shared by both views: how far along the

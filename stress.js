@@ -450,10 +450,10 @@
     if (symmetric !== false) feet = symmetricFeet(feet);
     const bars = [];
     parts.forEach((part) => {
-      cachedTubes(part).map((t) => ({ pts: straightened(t.pts, t.r), r: t.r })).forEach((tube, k) => {
+      cachedTubes(part).map((t) => ({ pts: straightened(t.pts, t.r), raw: t.pts.map((q) => q.slice()), r: t.r })).forEach((tube, k) => {
         const sec = section(part.file) || {};
         const D = sec.D || tube.r * 2, t = sec.t || 2.5;
-        bars.push({ file: part.file, k, pts: tube.pts, r: Math.max(tube.r, D / 2), D, t, material: sec.material || DEFAULT_MATERIAL });
+        bars.push({ file: part.file, k, pts: tube.pts, raw: tube.raw, r: Math.max(tube.r, D / 2), D, t, material: sec.material || DEFAULT_MATERIAL });
       });
     });
     // (the cage exactly symmetrical: see symmetrize)
@@ -571,7 +571,13 @@
           // Landing where several tubes pass (the foot of a pillar, with its
           // door bars and sill): welded to all of them, at one point between.
           const all = through.filter((x) => !inLine(x));
-          const J = mul(all.reduce((t, x) => add(t, x.c.q), [0, 0, 0]), 1 / all.length);
+          // (On the thickest of them -- a primary pillar keeps its own axis,
+          // the thinner bars move onto it: halfway between, it'd be kinked.)
+          // (by the tubing's own size: the model draws every tube alike)
+          const size = (b) => b.D || 2 * b.r;
+          const dMax = Math.max(...all.map((x) => size(x.B)));
+          const thick = all.filter((x) => size(x.B) >= dMax - 1);
+          const J = mul(thick.reduce((t, x) => add(t, x.c.q), [0, 0, 0]), 1 / thick.length);
           // (Each tube's vertex there -- maybe one other tube ends already
           // share -- moved, in place, to that one point.)
           const vs = all.map((x) => insertPoint(x.B, J));
@@ -629,7 +635,10 @@
         if (!inA || !inB) continue;
         const ang = Math.abs(dot(norm(sub(A.pts[s + 1], A.pts[s])), norm(sub(B.pts[u + 1], B.pts[u]))));
         if (ang > 0.985) continue; // (near-parallel tubes side by side, not a crossing)
-        const m = mul(add(c.p, c.q), 0.5);
+        // (On the thicker one's axis -- halfway between, a primary tube
+        // crossing a thinner bar would be kinked there; same size: halfway.)
+        const dA = A.D || 2 * A.r, dB = B.D || 2 * B.r;
+        const m = dA > dB + 1 ? c.p : dB > dA + 1 ? c.q : mul(add(c.p, c.q), 0.5);
         // (Both tubes' vertex there moved, in place, to that one point -- each
         // on its own axis, up to a tube's width apart, they'd be 2 nodes and
         // the X not welded at all.)
@@ -1091,6 +1100,73 @@
   // share of their first element -- so a tube bends for good past the
   // gusset's end rather than at the joint. (A gusset to the car's own
   // A-pillar is PILLAR_BOOST's, not one of these.) The junctions gusseted.
+  // How far each gusset has to move to stay on its tubes as simulated: the
+  // tubes are straightened, made symmetrical and snapped to their junctions,
+  // a cm or more from where the model draws them (and the gusset with them).
+  // { file: [dx, dy, dz] } (mm): the mean of the 2 nearest tubes' own moves there.
+  function gussetOffsets(frame, gussets) {
+    const near = (pts, p) => {
+      let best = null;
+      for (let s = 0; s < pts.length - 1; s++) {
+        const a = pts[s], ab = sub(pts[s + 1], a);
+        const t = Math.max(0, Math.min(1, dot(sub(p, a), ab) / (dot(ab, ab) || 1)));
+        const q = add(a, mul(ab, t)), d = dist(p, q);
+        if (!best || d < best.d) best = { q, d };
+      }
+      return best;
+    };
+    const out = {};
+    gussets.forEach((g) => {
+      const c = mul(add(g.min, g.max), 0.5);
+      const tubes = frame.bars.filter((b) => b.raw && b.raw.length > 1 && b.pts.length > 1)
+        .map((b) => ({ b, r: near(b.raw, c) })).filter((x) => x.r.d < 150).sort((x, y) => x.r.d - y.r.d).slice(0, 2);
+      if (!tubes.length) return;
+      // (each: where its simulated tube is, against where it was modeled, nearest the gusset)
+      const moves = tubes.map(({ b, r }) => sub(near(b.pts, r.q).q, r.q));
+      out[g.file] = mul(moves.reduce((t, m) => add(t, m), [0, 0, 0]), 1 / moves.length);
+    });
+    return out;
+  }
+  // Each junction gusset as the load test's tubes have it: a triangle from
+  // the junction along the 2 tubes it bridges (those whose middle direction
+  // points to where the gusset sits), its legs about the gusset's own size --
+  // drawn in place of the model's plate, which sits on the model's tubes, not
+  // these (straightened, symmetrical, snapped). { file: [J, A, B] } (mm).
+  // (The gussets to the car's own A- and B-pillars: none -- drawn as modeled.)
+  function gussetTriangles(frame, gussets) {
+    const { nodes, elems, bars } = frame;
+    const barsAt = new Map();
+    bars.forEach((b, bi) => (b.nodes || []).forEach((n) => { if (!barsAt.has(n)) barsAt.set(n, new Set()); barsAt.get(n).add(bi); }));
+    const out = {};
+    gussets.forEach((g) => {
+      if (/^[AB]-pillar gusset/i.test(g.file || "")) return;
+      const c = mul(add(g.min, g.max), 0.5);
+      const half = len(sub(g.max, g.min)) / 2;
+      let best = null, bd = Math.max(80, half * 1.5);
+      barsAt.forEach((set, n) => { if (set.size < 2) return; const d = dist(nodes[n], c); if (d < bd) { bd = d; best = n; } });
+      if (best == null) return;
+      const J = nodes[best];
+      // (the tubes leaving the junction: each element's direction from it)
+      const dirs = elems.filter((e) => e.n1 === best || e.n2 === best).map((e) => norm(sub(nodes[e.n1 === best ? e.n2 : e.n1], J)));
+      const v = norm(sub(c, J));
+      let pair = null, ps = -Infinity;
+      for (let i = 0; i < dirs.length; i++) for (let j = i + 1; j < dirs.length; j++) {
+        const cos = dot(dirs[i], dirs[j]);
+        if (cos > 0.97 || cos < -0.97) continue; // (in line: no corner between them)
+        const sc = dot(norm(add(dirs[i], dirs[j])), v);
+        if (sc > ps) { ps = sc; pair = [dirs[i], dirs[j]]; }
+      }
+      if (!pair) return;
+      // (its legs: as long as the model's plate is across -- its box's longest
+      // side, less a tube's half width the plate's edge wraps; a triangle with
+      // legs L at angle a spans max(L, 2 L sin(a/2)))
+      const span = Math.max(...sub(g.max, g.min)) - 20;
+      const ang = Math.acos(Math.max(-1, Math.min(1, dot(pair[0], pair[1]))));
+      const L = Math.max(50, Math.min(220, span / Math.max(1, 2 * Math.sin(ang / 2))));
+      out[g.file] = [J, add(J, mul(pair[0], L)), add(J, mul(pair[1], L))];
+    });
+    return out;
+  }
   function markGussets(frame, gussets) {
     const { nodes, elems, bars } = frame;
     const barsAt = new Map();
@@ -2079,6 +2155,13 @@
       stamp = { center: sub(face, mul(dir, R + 20)), a, b, halfA, halfB };
     }
     if (!contacts.length || !stamp) return { error: "No place to apply this load on the cage as drawn." };
+    // (opts.preview: where the plate sits and which way it pushes, nothing solved --
+    // a test being set up, drawn on the cage as it is)
+    if (opts.preview) {
+      stamp.dir = dir; stamp.move = 0;
+      return { preview: true, kind: spec.kind, limit: test.limit, fia: test.fia, dir, stamp, contacts, fixed: fixed.map((n) => nodes[n]), marks: [],
+        u: nodes.map(() => [0, 0, 0]), gussetOffsets: gussetOffsets(frame, opts.gussets || []), gussetTris: gussetTriangles(frame, opts.gussets || []) };
+    }
     // A-pillar tubes gusseted to the car's A-pillar: tube + car pillar.
     const boosted = [];
     [["left", true], ["right", false]].forEach(([name, sideLeft]) => {
@@ -2109,6 +2192,7 @@
     const first = res.marks.find((m) => m.kind === "rupture" || m.kind === "buckle");
     return {
       kind: spec.kind, force, factor, limit: test.limit, fia: test.fia, deflection: res.deflection, unstable: !!res.unstableAt || res.why === "unstable", drawnMove: res.stampMove, peak: res.peak, path: res.path, elastic, boosted, gussets: gusseted.length,
+      gussetOffsets: gussetOffsets(frame, opts.gussets || []), gussetTris: gussetTriangles(frame, opts.gussets || []),
       collapsed: res.collapsed, stopped: res.stopped, reached: res.reached, why: res.why, toFailure: res.toFailure, peakMove: res.sPeak,
       u: res.u, contacts: lin.contacts, dir, maxUtil, maxMove, stamp, fixed: fixed.map((n) => nodes[n]),
       worstFile: worst ? bars[worst.bar].file : null,
@@ -2203,6 +2287,12 @@
     const frame = buildFrame(job.tubes, job.feet, (file) => job.sections[file], !(job.opts && job.opts.symmetric === false));
     if (!frame.elems.length) return { result: { error: "no cage" }, curves: [], frames: null };
     const result = runTest(frame, job.spec, Object.assign({}, DEFAULT_FILES, job.opts || {}));
+    // (a preview with no plate yet -- no point picked: the cage alone, as it is)
+    if (result.error && job.opts && job.opts.preview) {
+      const opts2 = Object.assign({}, DEFAULT_FILES, job.opts);
+      return { result: { error: result.error, preview: true, marks: [], gussetOffsets: gussetOffsets(frame, opts2.gussets || []), gussetTris: gussetTriangles(frame, opts2.gussets || []) },
+        curves: elementCurves(frame, { u: frame.nodes.map(() => [0, 0, 0]) }, 4), frames: null };
+    }
     if (result.error) return { result, curves: [], frames: null };
     const curves = elementCurves(frame, result, 4);
     // (What the page uses; the raw nodal arrays stay here.)
