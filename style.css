@@ -307,6 +307,7 @@ body.load-test-comparing .cage-viewer-panel:has(.cage-viewer-container.load-test
 div.load-test-all-item:not(.running):not(.pending) { cursor: default; }
 .load-test-all-count.ok { color: var(--pass); }
 .load-test-all-count.over { color: var(--fail); }
+.load-test-all-count.warn { color: var(--warn); }
 .load-test-all-status { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 /* Two cages: each test's result for both, in the cages' colors. */
 .load-test-all-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.85rem; margin: 4px 0; }
@@ -325,6 +326,7 @@ div.load-test-all-item:not(.running):not(.pending) { cursor: default; }
 .load-test-why p { margin: 4px 0 0; color: var(--muted); }
 .load-test-all-status.ok { color: var(--pass); }
 .load-test-all-status.over { color: var(--fail); }
+.load-test-all-status.warn { color: var(--warn); }
 .load-test-all-status.muted { color: var(--muted); }
 @media (max-width: 560px) { .load-test-all-item, .load-test-all-item.two { grid-template-columns: 2.6em 1fr; } .load-test-all-item > .load-test-all-head, .load-test-all-item > .load-test-all-status, .load-test-all-both { grid-column: 2; } }
 .load-test-report-row { margin: 6px 0 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

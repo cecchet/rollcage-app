@@ -12677,16 +12677,19 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       ]) : null,
       ...groups.filter((g) => !focus || g.tests.includes(focus)).map((g) => {
         // (its pass / fail count on its title: seen collapsed too)
-        const done = g.tests.filter((t) => t.r && !t.r.error), fail = done.filter(failed).length, pass = done.length - fail;
-        const kdone = two ? g.tests.filter((t) => t.kr && !t.kr.error) : [], kfail = kdone.filter((t) => failedR(t.kr)).length, kpass = kdone.length - kfail;
-        const counts = (p, f, cls) => el("span", { class: "load-test-all-counts" + (cls ? " " + cls : "") }, [
+        // (passing tests with a tube damaged -- bent for good or worse -- counted apart, in amber)
+        const done = g.tests.filter((t) => t.r && !t.r.error), fail = done.filter(failed).length, hurt = done.filter((t) => loadTestDamage(t.r)).length, pass = done.length - fail - hurt;
+        const kdone = two ? g.tests.filter((t) => t.kr && !t.kr.error) : [], kfail = kdone.filter((t) => failedR(t.kr)).length, khurt = kdone.filter((t) => loadTestDamage(t.kr)).length, kpass = kdone.length - kfail - khurt;
+        const counts = (p, h, f, cls) => el("span", { class: "load-test-all-counts" + (cls ? " " + cls : "") }, [
           el("span", { class: "load-test-all-count ok" }, [p + " pass"]), el("span", { class: "load-test-muted" }, [" / "]),
+          h ? el("span", { class: "load-test-all-count warn", title: "Within the deflection limit, but a tube bends for good (or breaks, or buckles)" }, [h + " damaged"]) : null,
+          h ? el("span", { class: "load-test-muted" }, [" / "]) : null,
           el("span", { class: "load-test-all-count" + (f ? " over" : "") }, [f + " fail"])]);
         const det = el("details", { class: "load-test-all-group", open: !!focus || state.loadTestAllOpen[g.where] !== false,
           ontoggle: (e) => { state.loadTestAllOpen[g.where] = e.target.open; } }, [
           el("summary", {}, [el("strong", {}, [g.num + ". " + g.where]), " ",
-            counts(pass, fail, two ? "cage-current" : ""),
-            two ? counts(kpass, kfail, "cage-kept") : null,
+            counts(pass, hurt, fail, two ? "cage-current" : ""),
+            two ? counts(kpass, khurt, kfail, "cage-kept") : null,
             done.length < g.tests.length ? el("span", { class: "load-test-muted" }, [" (" + (g.tests.length - done.length) + " to run)"]) : null]),
           ...g.tests.filter((t) => !focus || t === focus).map((t, k) => {
             const running = busy && busy.tests[busy.i] === t;
@@ -12696,7 +12699,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
               el("span", { class: "load-test-all-head" }, [running ? "Running…" : ""]), el("span", {}),
             ]);
             const headOf = (r) => (r.error ? r.error : r.collapsed ? "Holds at most " + loadTestDaN(r.peak) : r.deflection.toFixed(1) + " mm");
-            const statusOf = (r) => el("span", { class: "load-test-all-status " + (r.error ? "muted" : failedR(r) ? "over" : "ok") }, [loadTestReportStatus(r).text]);
+            const statusOf = (r) => { const st = loadTestReportStatus(r); return el("span", { class: "load-test-all-status " + st.kind }, [st.text]); };
             const on = !busy && sameLoadTest(cur, t.spec);
             // (the one shown: its push played again)
             const replay = on ? el("span", { class: "btn small secondary load-test-all-replay", role: "button", title: "Play this test's push again from the start",
@@ -12823,11 +12826,26 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     });
     return lines;
   }
+  // A test within its deflection limit, but not unscathed: the worst that
+  // happens to a tube (breaks, buckles, bends for good, stretches for good),
+  // or null when every tube springs back.
+  function loadTestDamage(r) {
+    if (!r || r.error || r.collapsed || r.deflection > r.limit) return null;
+    if ((r.ruptures || []).length) return "breaks";
+    if ((r.buckled || []).length) return "buckles";
+    if ((r.hinges || []).length) return "bends for good";
+    if ((r.stretched || []).length) return "stretches for good";
+    return null;
+  }
+  // kind: "muted", "over" (fails), "warn" (within the limit, a tube damaged), "ok".
   function loadTestReportStatus(r) {
-    if (r.error) return { text: "Not computed", color: [120, 120, 120] };
-    if (r.collapsed) return { text: "Gives way (holds " + Math.round(r.reached * 100) + "%)", color: [200, 40, 40] };
-    if (r.deflection > r.limit) return { text: "Beyond the " + r.limit + " mm " + (r.fia ? "limit" : "reference"), color: [200, 40, 40] };
-    return { text: "Within the " + r.limit + " mm " + (r.fia ? "limit" : "reference"), color: [30, 140, 60] };
+    if (r.error) return { text: "Not computed", color: [120, 120, 120], kind: "muted" };
+    if (r.collapsed) return { text: "Gives way (holds " + Math.round(r.reached * 100) + "%)", color: [200, 40, 40], kind: "over" };
+    if (r.deflection > r.limit) return { text: "Beyond the " + r.limit + " mm " + (r.fia ? "limit" : "reference"), color: [200, 40, 40], kind: "over" };
+    const within = "Within the " + r.limit + " mm " + (r.fia ? "limit" : "reference");
+    const dmg = loadTestDamage(r);
+    if (dmg) return { text: within + ", but a tube " + dmg, color: [190, 120, 0], kind: "warn" };
+    return { text: within, color: [30, 140, 60], kind: "ok" };
   }
   function buildLoadTestReportPdf(tests, cage, weightKg, w) {
     const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
@@ -12908,8 +12926,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       doc.text(ascii(t.num + "  " + t.load + (t.label ? " -- " + t.label : "")), M + 3, y + 3);
       doc.text(ascii(head), M + 85, y + 3);
       doc.setTextColor(...st.color);
-      doc.text(ascii(st.text), M + 125, y + 3);
-      y += 4.4;
+      const stLines = doc.splitTextToSize(ascii(st.text), PW - M - (M + 125));
+      doc.text(stLines, M + 125, y + 3);
+      y += 4.4 + 3.6 * (stLines.length - 1);
     });
     // The tests, a section per "Where", a subsection per load.
     lastWhere = null;
