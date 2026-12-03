@@ -316,6 +316,8 @@
       // # sections (1 vs 2 piece) is already captured by a_pillar_reinforcement
       // in Part 1 -- not repeated here.
       description: "",
+      // Shown in the dimension A card, below it (embedIn): both about the 253-15 bar.
+      embedIn: "a_pillar_dimension_a",
       evaluationType: "table",
       rows: [{ id: "driver", label: "Driver" }, { id: "codriver", label: "Codriver" }],
       columns: [
@@ -641,11 +643,13 @@
       hideNotes: true,
       requirement: "required",
       reference: "",
-      description: "The lower part of the front pillar must be near-vertical, with no bends below where it ceases to follow the windscreen pillar, and a maximum angle of 10 degrees to the vertical towards the rear. The 3D model's front legs tilt to the angle entered.",
+      description: "The lower part of the front pillar must be near-vertical, with no bends below where it ceases to follow the windscreen pillar, and a maximum angle of 10 degrees to the vertical towards the rear. Optionally, the upper part's angle (along the windscreen pillar), also from the vertical: no rule limits it. The 3D model's front legs tilt to the angles entered, and the bend between the two parts moves to match.",
       evaluationType: "numeric",
       fields: [
         { key: "bend_count", label: "Number of bends below where it ceases to follow the windscreen pillar", unit: "bends", compare: { op: "lte", value: 0 } },
         { key: "angle", label: "Angle", unit: "degrees rearward", compare: { op: "between", min: 0, max: 10 } },
+        // For the 3D model only (the bend in the front lateral); no rule on it.
+        { key: "upper_angle", label: "Upper part angle, along the windscreen pillar (optional)", unit: "degrees rearward from vertical", optional: true },
       ],
       diagram: "front-rollbar-angle",
       visuallyVerifiable: false,

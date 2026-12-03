@@ -1254,6 +1254,7 @@
   let twistDeg = 0;
   let backstayDeg = null; // null = as modeled
   let frontDeg = null;    // null = as modeled
+  let frontUpperDeg = null; // the front legs' upper part (see frontUpperWeight); null = as modeled
   // Bar ends entered as off their junction (over 100mm), drawn visibly
   // off it: [{ file, end: "top"|"bottom"|"front"|"rear", move, frac? }]
   // (front/rear pick the end by fore/aft position, for a near-level bar
@@ -1562,7 +1563,15 @@
         if (x != null && Math.abs(x - footX) > 2) { bendZ = z; break; }
       }
       if (bendZ == null || footX == null) return null;
-      return { footX, footZ: zMin, bendZ, bendX: sliceX(bendZ - 6, bendZ - 2) };
+      // The upper part, along the windscreen pillar up to the roof: its
+      // slope read between 20% and 60% of the way from the bend to the top
+      // (clear of the bend and of the curve into the roof).
+      let zMax = -Infinity;
+      for (let i = 2; i < pos.length; i += 3) zMax = Math.max(zMax, pos[i] + dz);
+      const zLo = bendZ + 0.2 * (zMax - bendZ), zHi = bendZ + 0.6 * (zMax - bendZ);
+      const xLo = sliceX(zLo, zLo + 4), xHi = sliceX(zHi, zHi + 4);
+      const upper = xLo != null && xHi != null && zHi - zLo > 10 ? { topZ: zMax, upLoZ: zLo, upLoX: xLo, upTan: ((xLo - xHi) * dir) / (zHi - zLo) } : null;
+      return Object.assign({ footX, footZ: zMin, bendZ, bendX: sliceX(bendZ - 6, bendZ - 2) }, upper);
     }).filter(Boolean);
     if (legs.length) {
       const avg = (k) => legs.reduce((sum, e) => sum + e[k], 0) / legs.length;
@@ -1571,6 +1580,12 @@
       a.legAhead = Math.max(1, (avg("footX") - a.bandFront) * dir); // how far ahead of the hoop the front legs stand
       // As modeled: how far the bend sits behind the foot, over the leg's height.
       a.modeledFrontTan = ((avg("footX") - avg("bendX")) * dir) / Math.max(1, a.legBendZ - a.legFootZ);
+      if (legs.every((e) => e.upTan != null)) {
+        a.legTopZ = avg("topZ");
+        a.modeledUpperTan = avg("upTan");
+        a.upLoZ = avg("upLoZ");
+        a.upLoAhead = (avg("upLoX") - a.bandFront) * dir;
+      }
     }
     return a;
   }
@@ -1582,6 +1597,20 @@
     const ahead = (x - a.bandFront) * a.dir;
     if (ahead <= 0) return 0;
     return Math.min(1, ahead / a.legAhead) * (a.legBendZ - z);
+  }
+  // The upper part's angle (frontUpperDeg): the top of the front legs stays
+  // where it is (at the roof) and the bend moves fore/aft, carrying the lower
+  // part with it -- so a point's forward shift is (tan(new) - tan(modeled))
+  // x its height below the top (down to the bend; the same below it). Faded
+  // to 0 toward the main hoop, against where the leg itself stands at that
+  // height, so bars from the front legs to the hoop stretch rather than move.
+  function frontUpperWeight(a, x, z) {
+    if (a.legTopZ == null || z >= a.legTopZ) return 0;
+    const ahead = (x - a.bandFront) * a.dir;
+    if (ahead <= 0) return 0;
+    const legAheadHere = z <= a.legBendZ ? a.legAhead
+      : Math.max(1, a.upLoAhead - (z - a.upLoZ) * a.modeledUpperTan);
+    return Math.min(1, ahead / legAheadHere) * (a.legTopZ - Math.max(z, a.legBendZ));
   }
   // How far (rearward, world units) the backstay feet must move so the
   // backstays make backstayDeg from vertical, given the main hoop lean k
@@ -1698,13 +1727,15 @@
     const sideOf = (q) => Math.max(-1, Math.min(1, ((q.y - a.centerY) / Math.max(1, a.hoopTopWidth / 2)) * a.leftSignY));
     const shift = backstayFootShift(a, k);
     const frontK = frontDeg == null || a.modeledFrontTan == null ? 0 : Math.tan((frontDeg * Math.PI) / 180) - a.modeledFrontTan;
+    const upperK = frontUpperDeg == null || a.modeledUpperTan == null ? 0 : Math.tan((frontUpperDeg * Math.PI) / 180) - a.modeledUpperTan;
     const v = new THREE.Vector3();
     const inv = new THREE.Matrix4();
     // The angle fields' fore/aft shift at an undeformed world point, and
     // that point deformed (a copy).
     const fieldDx = (q) => a.dir * (k + (kt ? kt * sideOf(q) : 0)) * (q.z - a.z0) * leanWeight(a, q.x)
       + (shift ? -a.dir * shift * backstayWeight(a, q.x, q.z) : 0)
-      + (frontK ? a.dir * frontK * frontLegWeight(a, q.x, q.z) : 0);
+      + (frontK ? a.dir * frontK * frontLegWeight(a, q.x, q.z) : 0)
+      + (upperK ? a.dir * upperK * frontUpperWeight(a, q.x, q.z) : 0);
     const deform = (q) => { const c = q.clone(); c.x += fieldDx(q); return c; };
     // Backstays whose top is drawn pulled inward (off their junction), and
     // how far each one has moved at a given point along it -- bars welded
@@ -1733,7 +1764,7 @@
       const bend = doorBends[file];
       const bendKnot = bend ? bendKnots(bend.from || file, bend.bends) : null;
       const remapX = bend && bendKnot ? bendRemap(bend, bendKnot) : null;
-      const key = k === 0 && kt === 0 && shift === 0 && frontK === 0 && !offs.length && !follows && !remapX ? "0" : k.toFixed(6) + "|" + kt.toFixed(6) + "|" + shift.toFixed(3) + "|" + frontK.toFixed(6) + "|" + JSON.stringify(offs) + "|" + (follows ? hostKey : "") + "|" + (remapX ? JSON.stringify(bend) : "") + "|" + mesh.matrix.elements.map((e) => e.toFixed(3)).join(",");
+      const key = k === 0 && kt === 0 && shift === 0 && frontK === 0 && upperK === 0 && !offs.length && !follows && !remapX ? "0" : k.toFixed(6) + "|" + kt.toFixed(6) + "|" + shift.toFixed(3) + "|" + frontK.toFixed(6) + "|" + upperK.toFixed(6) + "|" + JSON.stringify(offs) + "|" + (follows ? hostKey : "") + "|" + (remapX ? JSON.stringify(bend) : "") + "|" + mesh.matrix.elements.map((e) => e.toFixed(3)).join(",");
       if ((mesh.userData.leanKey || "0") === key) return;
       mesh.userData.leanKey = key;
       const geometry = mesh.geometry;
@@ -1782,26 +1813,34 @@
             });
           });
         }
-        // A bar welded along a moved backstay: how far each of its ends
-        // (lowest / highest) moves with the backstay there.
+        // A bar welded along a moved backstay: how far each of its ends moves
+        // with the backstay there. Its ends: along its longest extent -- its
+        // lowest / highest for a diagonal, its left / right for one across
+        // (253-18), whose two ends are at the same height.
         let follow = null;
         if (follows) {
-          let zLo = Infinity, zHi = -Infinity;
+          const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
           for (let i = 0; i < base.length; i += 3) {
             v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix);
-            zLo = Math.min(zLo, v.z); zHi = Math.max(zHi, v.z);
+            [v.x, v.y, v.z].forEach((c, j) => { mn[j] = Math.min(mn[j], c); mx[j] = Math.max(mx[j], c); });
           }
+          const ext = mx.map((m, j) => m - mn[j]);
+          const ax = ext[2] >= ext[0] && ext[2] >= ext[1] ? 2 : ext[1] >= ext[0] ? 1 : 0;
+          const comp = (q) => (ax === 0 ? q.x : ax === 1 ? q.y : q.z);
+          const aLo = mn[ax], aHi = mx[ax];
           const lo = new THREE.Vector3(), hi = new THREE.Vector3();
           let nl = 0, nh = 0;
           for (let i = 0; i < base.length; i += 3) {
             v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix);
-            if (v.z < zLo + 3) { lo.add(v); nl++; }
-            if (v.z > zHi - 3) { hi.add(v); nh++; }
+            const c = comp(v);
+            if (c < aLo + 3) { lo.add(v); nl++; }
+            if (c > aHi - 3) { hi.add(v); nh++; }
           }
-          const slides = (end) => offs.some((o) => o.end === end && o.move === "alongBackstay");
+          // (a diagonal's end slid along its backstay itself -- a junction offset -- isn't moved again)
+          const slides = (end) => ax === 2 && offs.some((o) => o.end === end && o.move === "alongBackstay");
           const sLo = nl && !slides("bottom") ? hostShiftAt(lo.multiplyScalar(1 / nl)) : 0;
           const sHi = nh && !slides("top") ? hostShiftAt(hi.multiplyScalar(1 / nh)) : 0;
-          if (sLo || sHi) follow = { zLo, span: Math.max(1, zHi - zLo), sLo, sHi };
+          if (sLo || sHi) follow = { comp, lo: aLo, span: Math.max(1, aHi - aLo), sLo, sHi };
         }
         for (let i = 0; i < base.length; i += 3) {
           v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix);
@@ -1809,7 +1848,7 @@
           const dAngles = fieldDx(v);
           if (remapX) remapX(v);
           if (follow) {
-            const t = Math.max(0, Math.min(1, (v.z - follow.zLo) / follow.span));
+            const t = Math.max(0, Math.min(1, (follow.comp(v) - follow.lo) / follow.span));
             v.y += follow.sLo + (follow.sHi - follow.sLo) * t;
           }
           ends.forEach(({ o, lo, span, inwardSign, slide }) => {
@@ -1854,11 +1893,15 @@
     });
   }
   // Degrees rearward; null/non-numeric = as modeled. Clamped to a
-  // sensible range around the 0-10 limit.
-  function setFrontRollbarAngle(degrees) {
+  // sensible range around the 0-10 limit. upper: the upper part's angle
+  // (along the windscreen pillar) from the vertical, the same way; clamped
+  // short of flat so a typo can't fold the leg into the roof.
+  function setFrontRollbarAngle(degrees, upper) {
     const d = degrees === "" || degrees == null ? NaN : Number(degrees);
+    const u = upper === "" || upper == null ? NaN : Number(upper);
     onReady(() => {
       frontDeg = Number.isFinite(d) ? Math.max(-15, Math.min(30, d)) : null;
+      frontUpperDeg = Number.isFinite(u) ? Math.max(0, Math.min(75, u)) : null;
       applyMainHoopLean();
     });
   }

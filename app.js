@@ -770,6 +770,8 @@
       el.fields.forEach((f) => {
         const raw = values[f.key];
         let s;
+        // (An optional field -- f.optional -- counts only once answered.)
+        if ((raw === "" || raw == null) && f.optional) return;
         if (raw === "" || raw == null) s = el.requirement === "recommended" ? "neutral" : "warn";
         else {
           const v = parseFloat(raw);
@@ -3271,7 +3273,7 @@
       if (window.CageView.setGussets) window.CageView.setGussets(gussetShapes());
       if (window.CageView.setMainHoopLean) window.CageView.setMainHoopLean(parseFloat(getAnswer("main_hoop_lean_angle").value), mainHoopTwistDeg());
       if (window.CageView.setBackstayAngle) window.CageView.setBackstayAngle(parseFloat(getAnswer("backstay_angle").value));
-      if (window.CageView.setFrontRollbarAngle) window.CageView.setFrontRollbarAngle(parseFloat((getAnswer("front_rollbar_angle").value || {}).angle));
+      if (window.CageView.setFrontRollbarAngle) window.CageView.setFrontRollbarAngle(parseFloat((getAnswer("front_rollbar_angle").value || {}).angle), parseFloat((getAnswer("front_rollbar_angle").value || {}).upper_angle));
       if (window.CageView.setJunctionOffsets) window.CageView.setJunctionOffsets(junctionOffsets());
       if (window.CageView.setDoorBends) window.CageView.setDoorBends(doorBendShifts());
       return fn();
@@ -6726,7 +6728,7 @@
     const answer = getAnswer(elm.id);
     if (elm.evaluationType === "numeric" && elm.fields) {
       const values = answer.value || {};
-      return elm.fields.every((f) => values[f.key] !== undefined && values[f.key] !== "");
+      return elm.fields.every((f) => f.optional || (values[f.key] !== undefined && values[f.key] !== ""));
     }
     // A table's own top-level answer is never set directly (only its
     // per-cell "elm.id__row.id__col.key" sub-answers are) -- so it's
@@ -6933,7 +6935,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     }
     if (elm.evaluationType === "numeric" && elm.fields) {
       const values = answer.value || {};
-      return elm.fields.map((f) => f.label + ": " + values[f.key] + (f.unit ? " " + f.unit : "")).join(" · ");
+      return elm.fields.filter((f) => !f.optional || (values[f.key] !== undefined && values[f.key] !== ""))
+        .map((f) => f.label + ": " + values[f.key] + (f.unit ? " " + f.unit : "")).join(" · ");
     }
     if (elm.evaluationType === "numeric") {
       return answer.value + (elm.unit ? " " + elm.unit : "");
@@ -6964,10 +6967,24 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     return String(answer.value);
   }
 
+  // Tables shown inside this card, below its own question (their embedIn):
+  // their answers and checks unchanged, under their own name. E.g. the 253-15
+  // bar's straightness and bend angle in its dimension A card.
+  function embeddedTables(elm) {
+    const path = state.pathId && RULES[state.vehicle.org] && RULES[state.vehicle.org].paths[state.pathId];
+    return (path ? path.elements : []).filter((e) => e.embedIn === elm.id && e.evaluationType === "table" && elementVisible(e));
+  }
   function renderElementCard(elm) {
     const answer = getAnswer(elm.id);
-    const status = elementStatus(elm, answer);
+    const embeds = answer.derivedFrom ? [] : embeddedTables(elm);
+    let status = elementStatus(elm, answer);
+    // (The card's color and folding count its embedded tables too.)
+    embeds.forEach((e) => {
+      const st = tableElementStatus(e);
+      if (st === "fail" || (st === "warn" && status !== "fail") || (st === "neutral" && status === "pass")) status = st;
+    });
     if (answer.derivedFrom) return renderDerivedCard(elm, answer, status);
+    const cardComplete = isElementComplete(elm) && embeds.every((e) => isElementComplete(e));
     const reqBadgeClass = { required: "req", recommended: "rec", conditional: "cond", exception: "exc", informational: "info" }[elm.requirement] || "info";
     // Parts 1-3 are pure capture now (geometry, then tubing sizes/materials,
     // then measurements/angles/welds) -- required/recommended is a
@@ -6975,7 +6992,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // instead, so the badge doesn't belong on any of these cards.
     const showReqBadge = false;
 
-    if (isElementComplete(elm) && !state.expandedIds[elm.id]) {
+    if (cardComplete && !state.expandedIds[elm.id]) {
       const card = el("div", { class: "element-card collapsed-card state-" + status, id: "section-" + elm.id });
       card.appendChild(
         el(
@@ -6986,7 +7003,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
           },
           [
             el("span", { class: "element-name" }, [elm.name]),
-            el("span", { class: "collapsed-summary" }, [elementSummary(elm, answer)]),
+            el("span", { class: "collapsed-summary" }, [[elementSummary(elm, answer)].concat(embeds.map((e) => elementSummary(e, getAnswer(e.id)))).join(" · ")]),
             showReqBadge ? el("span", { class: "badge " + reqBadgeClass }, [elm.requirement]) : null,
           ]
         )
@@ -7000,7 +7017,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       el("span", { class: "element-name" }, [elm.name]),
       showReqBadge ? el("span", { class: "badge " + reqBadgeClass }, [elm.requirement]) : null,
     ];
-    if (isElementComplete(elm)) {
+    if (cardComplete) {
       headChildren.push(
         el("button", { class: "btn small secondary collapse-btn", onclick: () => { state.expandedIds[elm.id] = false; render(); } }, ["Collapse"])
       );
@@ -7008,7 +7025,22 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     card.appendChild(el("div", { class: "element-head" }, headChildren));
     card.appendChild(el("div", { class: "element-ref" }, [elm.reference]));
     if (elm.description) card.appendChild(el("div", { class: "element-desc" }, [elm.description]));
-
+    renderElementCardBody(elm, answer, card);
+    embeds.forEach((e) => {
+      // Always unfolded: it has no card of its own to open.
+      state.expandedIds[e.id] = true;
+      const inner = renderTableElement(e).querySelector(".row-table-wrap");
+      // (Its own section id: jumps to it from the 3D model or Part 4 land here.)
+      card.appendChild(el("div", { class: "element-embedded", id: "section-" + e.id }, [
+        el("div", { class: "element-embedded-name" }, [e.name]),
+        e.reference ? el("div", { class: "element-ref" }, [e.reference]) : null,
+        e.description ? el("div", { class: "element-desc" }, [e.description]) : null,
+        inner,
+      ]));
+    });
+    return card;
+  }
+  function renderElementCardBody(elm, answer, card) {
     const elmDiagramHtml = elementDiagramHtml(elm);
     if (elmDiagramHtml) card.appendChild(el("div", { class: "element-diagram", style: barColorStyle(elm), html: elmDiagramHtml }));
 
@@ -14129,7 +14161,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (window.CageView.setGussets) window.CageView.setGussets(gussetShapes());
     if (window.CageView.setMainHoopLean) window.CageView.setMainHoopLean(parseFloat(getAnswer("main_hoop_lean_angle").value), mainHoopTwistDeg());
     if (window.CageView.setBackstayAngle) window.CageView.setBackstayAngle(parseFloat(getAnswer("backstay_angle").value));
-    if (window.CageView.setFrontRollbarAngle) window.CageView.setFrontRollbarAngle(parseFloat((getAnswer("front_rollbar_angle").value || {}).angle));
+    if (window.CageView.setFrontRollbarAngle) window.CageView.setFrontRollbarAngle(parseFloat((getAnswer("front_rollbar_angle").value || {}).angle), parseFloat((getAnswer("front_rollbar_angle").value || {}).upper_angle));
     if (window.CageView.setJunctionOffsets) window.CageView.setJunctionOffsets(junctionOffsets());
     if (window.CageView.setDoorBends) window.CageView.setDoorBends(doorBendShifts());
     // The gusset location pictures follow the model's shape: drawn again

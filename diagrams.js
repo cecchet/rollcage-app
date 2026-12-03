@@ -304,7 +304,8 @@
   D["main-hoop-bend"] = wrapImg("main_hoop_bend.jpg");
 
   // ---- Front rollbar angle (-10/0 degree cone on both front pillars) ----
-  D["front-rollbar-angle"] = wrapImg("front_rollbar_angle.png");
+  // (In blue on the near leg: the optional upper part's angle, from the vertical.)
+  D["front-rollbar-angle"] = wrapImg("front_rollbar_angle_upper.png");
 
   // ---- 253-15 junction distances: along the bend to the windshield
   // transverse at the top, up from the foot plate at the bottom (user-

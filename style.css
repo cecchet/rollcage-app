@@ -640,6 +640,9 @@ textarea { resize: vertical; min-height: 50px; }
 }
 
 .element-name { font-weight: 600; }
+/* A table shown inside another item's card (embedIn), under its own name. */
+.element-embedded { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.element-embedded-name { font-weight: 600; margin-bottom: 6px; }
 
 .collapsed-card { padding: 0; }
 .collapsed-head {
