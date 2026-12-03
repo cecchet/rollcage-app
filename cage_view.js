@@ -1017,7 +1017,11 @@
         mesh.material.depthTest = segCount === 0;
         mesh.renderOrder = segCount;
 
-        const posAttr = mesh.geometry.attributes.position;
+        // (Bands are placed by the bar as modeled -- its undeformed positions,
+        // as meshAxisBounds reads it -- so they don't depend on how it's drawn now.)
+        const drawn = mesh.geometry.attributes.position;
+        const base = mesh.userData.basePositions;
+        const posAttr = base && base.length === drawn.array.length ? new THREE.BufferAttribute(base, 3) : drawn;
         const colorAttr = mesh.geometry.attributes.color;
         const arr = colorAttr.array;
         const n = posAttr.count;
@@ -1161,7 +1165,23 @@
   // getMeshAxisBounds() (app.js's N-way color-split spec, below), so a
   // click and the colors it's choosing between always agree on which
   // direction "along the bar" means.
+  // Read off the bar as modeled (its undeformed positions), not as drawn: a
+  // junction offset or an angle reshapes the drawn bar -- a huge distance typed
+  // by mistake could turn its longest axis sideways -- and the colors split
+  // along it (applyState) are laid on the undeformed positions too.
   function meshAxisBounds(mesh) {
+    const base = mesh.userData.basePositions;
+    if (base && base.length) {
+      mesh.updateMatrixWorld(true);
+      const v = new THREE.Vector3(), lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+      for (let i = 0; i < base.length; i += 3) {
+        v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrixWorld);
+        lo.min(v); hi.max(v);
+      }
+      const size = hi.clone().sub(lo);
+      const axis = size.x >= size.y && size.x >= size.z ? "x" : size.y >= size.z ? "y" : "z";
+      return { axis, min: lo[axis], max: hi[axis] };
+    }
     const box = new THREE.Box3().setFromObject(mesh);
     const size = new THREE.Vector3();
     box.getSize(size);

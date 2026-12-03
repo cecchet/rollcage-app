@@ -3397,7 +3397,6 @@
     const list = el("div", { class: "load-dialog-list" });
     if (!sessions.length) list.appendChild(el("div", { class: "ai-status" }, [allSessions.length ? "No saved " + NOUN + " matches." : "No saved " + NOUN + "s yet."]));
     sessions.forEach((s) => {
-      if (pick && s.sessionId === state.sessionId) return; // (not the open one: that's the one compared)
       const thumbId = sessionThumbId(s.sessionId);
       loadPictureImage(thumbId);
       const thumb = (pictureImageCache[thumbId] || {}).photo;
@@ -3415,7 +3414,9 @@
           front ? el("img", { class: "load-dialog-photo", src: front, alt: "3/4 front photo" }) : null,
         ],
         score: libraryScoreFor("saved:" + s.sessionId + ":" + s.updatedAt, s),
-        name: (s.vehicle.name || "Unnamed vehicle") + (isOpen ? " (open)" : ""),
+        // (In the picker, the open one too: as it was last saved -- to compare the
+        // changes made since with it.)
+        name: (s.vehicle.name || "Unnamed vehicle") + (isOpen ? (pick ? " (open, as last saved)" : " (open)") : ""),
         date: "Saved " + new Date(s.updatedAt).toLocaleString() + (s.vehicle.server ? " · online " + s.vehicle.server.digitalNumber : ""),
         actions: pick ? pickAction("saved:" + s.sessionId) : [
           el("button", { class: "btn small", onclick: openSelected(() => loadSession(s.sessionId)) }, ["Load"]),

@@ -1290,6 +1290,13 @@
     // Compression's share of the geometric stiffness: all of it until the
     // frame goes unstable; then none (see seedFold), so the fold can grow.
     let kgScale = 1, folding = false, unstableAt = null;
+    // Solves spent following the fold (after the frame gave way, to MAX_PUSH):
+    // only for the animation -- the result's settled by then -- so capped. A
+    // piece the push has cut loose, held by nothing, snaps faster than the
+    // stamp moves: the fold's taken a sliver at a time then, and thousands of
+    // slivers held a test up for over a minute.
+    let foldSolves = 0;
+    const MAX_FOLD_SOLVES = 600;
 
     // The cage's shape now: each element's axes, length and stiffness.
     function reshape() {
@@ -1310,6 +1317,7 @@
     // One linear solve of the cage as it is now: load vector F, and the
     // stamp pushed in by sp (null: free).
     function solveNow(F, sp) {
+      if (folding) foldSolves++;
       K.a.fill(0);
       const stiff = new Uint8Array(nodes.length);
       elems.forEach((e) => {
@@ -1466,6 +1474,8 @@
       let remaining = 1;
       while (remaining > 1e-9) {
         if (events > MAX_EVENTS) { stopped = true; why = "events"; return false; }
+        // (The fold only shown, the result already known: it's followed this far at most.)
+        if (foldSolves > MAX_FOLD_SOLVES) { stopped = true; return false; }
         const step = solveNow(F, sp);
         // (The cage as a whole no longer stable -- it buckles sideways, a hoop with no diagonal folding over: it gives way.)
         if (!step) {
@@ -1661,6 +1671,9 @@
       // (It's not getting there: past its peak and down to half of it.)
       // (folding after the frame gave way: on to MAX_PUSH, to show the fold)
       if (!folding && sTot > 2 * sPeak + 20 && rTot < 0.5 * peak) break;
+      // (Folding, and the stamp now pushing on nothing -- what it pushes on cut
+      // loose: the fold's shown as far as that.)
+      if (folding && sTot > sPeak + 20 && rTot < 0.02 * peak) break;
       // (Pushed to failure: once it has given way -- past its peak, the force
       // down to 80% of it -- that's the failure, for every cage alike: not on
       // through the fold, which one cage can be followed through and
