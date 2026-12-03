@@ -12201,8 +12201,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         fillLoadTestResults();
         // (The library's results shown, for a cage they weren't run on -- a new
         // one loaded, or its design changed: the selected tests run again, for
-        // this one. Not before they've been run at all: the user selects them first.)
-        if (lt.mode === "all" && loadTestAll && !state.loadTestLibEdit && !loadTestAllFresh() && !loadTestAllBusy && !loadTestReporting && loadTestRun && loadTestRun.cage && !r.error) {
+        // this one. Not before they've been run at all: the user selects them first.
+        // Nor for a cage kept for comparison, or cleared: only the current cage
+        // changing runs them; for the other, the user presses Run.)
+        if (lt.mode === "all" && loadTestAll && loadTestAll.key !== loadTestCurrentCageKey && !state.loadTestLibEdit && !loadTestAllFresh() && !loadTestAllBusy && !loadTestReporting && loadTestRun && loadTestRun.cage && !r.error) {
           loadTestAll = null;
           setTimeout(runAllLoadTests, 0);
         }
@@ -12214,6 +12216,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const request = key + "#" + keptKey;
       if (loadTestRequest === request) return; // (already on it)
       loadTestRequest = request;
+      // (the cage's first run since the page loaded -- landing on the part after
+      // a reload: the test library drew before there was a cage to run, its Run
+      // button off, so it's drawn again once there is one)
+      const firstCage = !(loadTestRun && loadTestRun.cage);
       (async () => {
         if (!loadTestRun || loadTestRun.key !== key) {
           const cage = { geo, sections, baseSections, pillarGusset, labels: loadTestLabels(geo) };
@@ -12228,7 +12234,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         }
         loadTestBusy = false;
         loadTestRequest = null;
-        if (state.activeTab === LOAD_TEST_PHASE) shown();
+        if (state.activeTab === LOAD_TEST_PHASE) {
+          shown();
+          if (firstCage && loadTestRun && loadTestRun.cage && state.loadTest.mode === "all") render();
+        }
       })();
     }, 0));
   }
@@ -12391,7 +12400,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   }
   // The tests run in a worker of their own (the part's own one stays free),
   // one after the other.
-  function loadTestReportCompute(worker, cage, spec, weightKg) {
+  // runner: loadTestRunner()'s (or null: on this thread).
+  function loadTestReportCompute(runner, cage, spec, weightKg) {
     const job = { tubes: cage.geo.tubes, feet: cage.geo.feet, sections: cage.sections, spec, opts: { weightKg, pillarGusset: cage.pillarGusset, gussets: cage.geo.gussetBoxes || [] } };
     const done = (out) => {
       if (out.error) return { result: { error: "The load test couldn't be computed: " + out.error }, curves: [] };
@@ -12400,12 +12410,38 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       if (out.frames) curves.frames = out.frames;
       return { result: out.result, curves };
     };
-    if (!worker) return Promise.resolve(done(window.CageStress.compute(job)));
-    return new Promise((resolve) => {
-      worker.onmessage = (ev) => resolve(done(ev.data));
-      worker.onerror = () => resolve(done(window.CageStress.compute(job)));
+    if (!runner || !runner.worker) return Promise.resolve(done(window.CageStress.compute(job)));
+    return runner.compute(job, done);
+  }
+  // A worker for a run of tests, one after the other. A test that takes longer
+  // than LOAD_TEST_TIMEOUT_MS, or that crashes the worker, gets an error of its
+  // own and the next one goes on in a new worker; cancel() stops the one
+  // running (its result: { cancelled }).
+  const LOAD_TEST_TIMEOUT_MS = 60000;
+  function loadTestRunner() {
+    const src = (document.querySelector('script[src^="stress.js"]') || {}).src || "stress.js";
+    const runner = { worker: null, stop: null };
+    const start = () => { try { runner.worker = typeof Worker !== "undefined" ? new Worker(src) : null; } catch (e) { runner.worker = null; } };
+    start();
+    runner.compute = (job, done) => new Promise((resolve) => {
+      const worker = runner.worker;
+      let timer = null;
+      const finish = (out, restart) => {
+        clearTimeout(timer);
+        runner.stop = null;
+        worker.onmessage = worker.onerror = null;
+        if (restart) { worker.terminate(); start(); }
+        resolve(out);
+      };
+      timer = setTimeout(() => finish({ result: { error: "The simulation took more than " + Math.round(LOAD_TEST_TIMEOUT_MS / 1000) + " seconds and was stopped." }, curves: [] }, true), LOAD_TEST_TIMEOUT_MS);
+      runner.stop = () => finish({ result: { error: "Stopped." }, curves: [], cancelled: true }, true);
+      worker.onmessage = (ev) => finish(done(ev.data), false);
+      worker.onerror = (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); finish({ result: { error: "The load test couldn't be computed: the simulation failed." }, curves: [] }, true); };
       worker.postMessage(Object.assign({ id: 1 }, job));
     });
+    runner.cancel = () => { runner.cancelled = true; if (runner.stop) runner.stop(); };
+    runner.terminate = () => { if (runner.worker) runner.worker.terminate(); runner.worker = null; };
+    return runner;
   }
   // ---- Run all simulations: every test at its reference load, kept ----
   // loadTestAll: { key (the cage and car weight they were run on -- the
@@ -12432,7 +12468,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // (The cage on the model now, as syncLoadTest last took it -- not the
   // last run's, which may still be the cage before a new one was loaded.)
   let loadTestCurrentCageKey = null;
-  function loadTestAllFresh() { return !!loadTestAll && !!loadTestCurrentCageKey && loadTestCurrentCageKey === loadTestAll.key && !!loadTestRun && loadTestCageKey(loadTestRun) === loadTestAll.key && (!loadTestKept || loadTestAll.keptAt === loadTestKeptStamp()); }
+  function loadTestAllFresh() { return !!loadTestAll && !!loadTestCurrentCageKey && loadTestCurrentCageKey === loadTestAll.key && !!loadTestRun && loadTestCageKey(loadTestRun) === loadTestAll.key; }
+  // (A cage kept for comparison since, or another one: the current cage's results
+  // still stand; the kept cage's -- if any, for the one before -- don't
+  // (loadTestAllKept), till the tests are run again.)
   // (The kept cage's results, when they were run with it -- and it's still kept.)
   function loadTestAllKept() { return !!loadTestKept && !!loadTestAll && loadTestAll.keptAt === loadTestKeptStamp(); }
   // The part's choices (state.loadTest) for a test's spec.
@@ -12468,30 +12507,30 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (!tests.length) return;
     state.loadTestLibEdit = false;
     loadTestNumber(tests, 1);
-    loadTestAllBusy = { i: 0, n: tests.length, tests, kept: !!kept };
+    // (Stop: runner.cancel() -- the test running stopped, none run after it, and
+    // the results before kept as they were.)
+    const runner = loadTestRunner();
+    loadTestAllBusy = { i: 0, n: tests.length, tests, kept: !!kept, runner };
     render();
-    let worker = null;
     try {
-      const src = (document.querySelector('script[src^="stress.js"]') || {}).src || "stress.js";
-      if (typeof Worker !== "undefined") worker = new Worker(src);
-    } catch (e) { worker = null; }
-    try {
-      for (let i = 0; i < tests.length; i++) {
+      for (let i = 0; i < tests.length && !runner.cancelled; i++) {
         loadTestAllBusy.i = i;
         // (the list redrawn: the tests done so far, this one in red)
         render();
-        const out = await loadTestReportCompute(worker, cage, tests[i].spec, weightKg);
+        const out = await loadTestReportCompute(runner, cage, tests[i].spec, weightKg);
+        if (runner.cancelled) break;
         tests[i].r = out.result;
         tests[i].curves = out.curves;
         if (kept) {
-          const ko = await loadTestReportCompute(worker, kept, tests[i].spec, weightKg);
+          const ko = await loadTestReportCompute(runner, kept, tests[i].spec, weightKg);
+          if (runner.cancelled) break;
           tests[i].kr = ko.result;
           tests[i].kcurves = ko.curves;
         }
       }
-      loadTestAll = { key, tests, keptAt: kept ? loadTestKeptStamp() : null };
+      if (!runner.cancelled) loadTestAll = { key, tests, keptAt: kept ? loadTestKeptStamp() : null };
     } finally {
-      if (worker) worker.terminate();
+      runner.terminate();
       loadTestAllBusy = null;
       render();
     }
@@ -12591,6 +12630,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     return el("div", { class: "load-test-all" }, [
       busy ? el("p", { class: "load-test-all-running" }, ["Running test " + (busy.i + 1) + " of " + busy.n + (two ? ", on both cages" : "") + "…"])
         : el("p", { class: "load-test-muted" }, [focus ? "Click the test again to list all the tests." : "Click a test to see it on the model and its full result below."]),
+      !busy && !two && loadTestKept ? el("p", { class: "load-test-muted" }, ["These results are for the current cage only: run them again to test the cage kept for comparison too."]) : null,
       !busy && !focus ? el("div", { class: "load-test-library-bar" }, [
         el("button", { class: "btn small secondary", onclick: () => { state.loadTestLibEdit = true; render(); } }, ["Change the selected tests"]),
         el("button", { class: "btn small load-test-go", onclick: runAllLoadTests }, ["Run them again"]),
@@ -12598,7 +12638,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       busy ? el("div", { class: "load-test-all-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(busy.n), "aria-valuenow": String(busy.i) }, [
         el("span", { style: "width:" + ((busy.i / Math.max(1, busy.n)) * 100).toFixed(1) + "%" }),
       ]) : null,
-      busy ? el("p", { class: "load-test-muted" }, ["The results are listed here once all the tests are done."]) : null,
+      busy ? el("p", { class: "load-test-muted" }, ["The results are listed here once all the tests are done. A test taking more than " + Math.round(LOAD_TEST_TIMEOUT_MS / 1000) + " seconds is stopped, and the next one goes on."]) : null,
+      busy ? el("div", { class: "load-test-library-bar" }, [
+        el("button", { class: "btn small secondary", disabled: !!busy.runner.cancelled, onclick: () => { busy.runner.cancel(); render(); } }, [busy.runner.cancelled ? "Stopping…" : "Stop"]),
+      ]) : null,
       two ? el("div", { class: "load-test-all-legend" }, [
         el("span", { class: "load-test-all-cage cage-current" }, [curName]),
         el("span", { class: "load-test-all-cage cage-kept" }, [keptName]),
@@ -12673,6 +12716,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // so nothing else can be clicked (a click would redraw the part under it).
   // text null: the overlay gone.
   let loadTestReportCancel = false;
+  let loadTestReportRunner = null; // (its tests' worker: Cancel stops the one running)
   function loadTestReportOverlay(text) {
     let o = document.getElementById("loadTestReportOverlay");
     if (text == null) { if (o) o.remove(); return; }
@@ -12681,7 +12725,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         el("div", { class: "panel load-test-report-box" }, [
           el("strong", {}, ["Generating the simulation test report"]),
           el("p", { id: "loadTestReportProgress", class: "load-test-muted" }),
-          el("button", { class: "btn small secondary", onclick: (e) => { loadTestReportCancel = true; e.target.disabled = true; e.target.textContent = "Cancelling…"; } }, ["Cancel"]),
+          el("button", { class: "btn small secondary", onclick: (e) => { loadTestReportCancel = true; if (loadTestReportRunner) loadTestReportRunner.cancel(); e.target.disabled = true; e.target.textContent = "Cancelling…"; } }, ["Cancel"]),
         ]),
       ]);
       document.body.appendChild(o);
@@ -12698,11 +12742,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     loadTestReportOverlay("Starting…");
     const cage = run.cage, weightKg = loadTestWeightKg() || 1200, w = Math.round(weightKg + 150);
     const tests = loadTestReportTests(cage);
-    let worker = null;
-    try {
-      const src = (document.querySelector('script[src^="stress.js"]') || {}).src || "stress.js";
-      if (typeof Worker !== "undefined") worker = new Worker(src);
-    } catch (e) { worker = null; }
+    const runner = loadTestReportRunner = loadTestRunner();
     // (A moment for the page to update -- a timer, not an animation frame:
     // a tab in the background gets none. The pictures draw their own frame.)
     const frame = () => new Promise((res) => setTimeout(res, 30));
@@ -12712,7 +12752,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         const t = tests[i];
         // (The simulations run already, on this cage and weight: their results.)
         const kept = loadTestAllFresh() ? loadTestAll.tests.find((x) => x.r && sameLoadTest(x.spec, t.spec)) : null;
-        const out = kept ? { result: kept.r, curves: kept.curves } : await loadTestReportCompute(worker, cage, t.spec, weightKg);
+        const out = kept ? { result: kept.r, curves: kept.curves } : await loadTestReportCompute(runner, cage, t.spec, weightKg);
+        if (loadTestReportCancel) break;
         t.r = out.result;
         if (!t.r.error) {
           window.CageView.showStress({ curves: out.curves, frames: out.curves.frames, stamp: t.r.stamp, fixed: t.r.fixed, marks: t.r.marks, scale: 1, limit: t.r.limit, fia: t.r.fia, fileColors: loadTestFileColors(cage), gussets: loadTestGussetMeshes(cage), gussetOffsets: t.r.gussetOffsets, gussetTris: t.r.gussetTris });
@@ -12729,7 +12770,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       console.error("Load test report:", e);
       window.alert("The load test report couldn't be written: " + (e && e.message || e));
     } finally {
-      if (worker) worker.terminate();
+      runner.terminate();
+      loadTestReportRunner = null;
       loadTestReporting = false;
       loadTestReportOverlay(null);
       // (The part's own test back on the model -- or the library, if it was started there.)
