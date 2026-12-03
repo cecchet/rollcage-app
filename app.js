@@ -12583,6 +12583,131 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (its push played from the start)
     setTimeout(loadTestReplay, 50);
   }
+  // ---- A test's push, to a video file ----
+  // The main view as it's turned (and the cage kept for comparison beside
+  // it, as compared), played from the start at the speed picked, each named
+  // in its color, the test and its step under them. MP4 where the browser
+  // records it, else WebM. Pressed again while recording: stops there, and
+  // what's recorded is saved.
+  let loadTestRecording = null; // { stop() } while recording
+  function loadTestShownName() {
+    const cur = loadTestSpecBase(state.loadTest);
+    const t = loadTestLibraryTests(loadTestRun && loadTestRun.cage).find((x) => sameLoadTest(cur, x.spec));
+    return t ? t.where + " -- " + t.load + (t.label ? ", " + t.label : "") : (state.loadTest.customName || "Load test");
+  }
+  async function recordLoadTestVideo() {
+    const CV = window.CageView;
+    if (loadTestRecording) { loadTestRecording.stop(); return; }
+    if (!CV || !CV.stressCanvases || !CV.stressState().shown) return;
+    const mime = typeof MediaRecorder !== "undefined" && ["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m));
+    const out = document.createElement("canvas");
+    if (!mime || !out.captureStream) { window.alert("This browser can't record a video of the 3D view. Try a recent Chrome, Edge, Firefox or Safari."); return; }
+    const ctl = (cmd, v) => CV.stressControl(cmd, v);
+    const pre = CV.stressCanvases();
+    const comparing = !!(pre.compare && loadTestKept);
+    // (the views drawn 1080 px high while it records, whatever their size on
+    // screen -- less if side by side they'd be over 2560 px wide)
+    const aspectOf = (c) => (c.clientWidth || c.width) / Math.max(1, c.clientHeight || c.height);
+    const sumAspect = aspectOf(pre.main) + (comparing ? aspectOf(pre.compare) : 0);
+    const want = Math.max(360, Math.min(1080, Math.floor(2560 / Math.max(0.1, sumAspect))));
+    if (CV.stressRecordSize) CV.stressRecordSize(want);
+    const cv0 = CV.stressCanvases();
+    const curName = (state.vehicle.name || "").trim() || "Current cage", keptName = comparing ? (loadTestKept.name || "Kept cage") : "";
+    const testName = loadTestShownName();
+    // Size: each view `want` px high at most, side by side, a caption band under them; even sizes (H.264).
+    const H = Math.min(want, cv0.main.height);
+    const wOf = (c) => Math.round((c.width / c.height) * H);
+    const W = wOf(cv0.main) + (comparing ? wOf(cv0.compare) : 0);
+    // (the text sized for the frame: by its height, or its width when wide)
+    const k = Math.max(H / 720, W / 1920), band = Math.round(64 * k);
+    out.width = W + (W % 2); out.height = H + band + ((H + band) % 2);
+    const ctx = out.getContext("2d");
+    const logo = document.querySelector(".cage-viewer-watermark");
+    const css = getComputedStyle(document.documentElement);
+    const colorOf = (v, d) => (css.getPropertyValue(v) || "").trim() || d;
+    const curColor = colorOf("--cage-current", "#2563eb"), keptColor = colorOf("--cage-kept", "#db2777");
+    let raf = 0;
+    const draw = () => {
+      const cv = CV.stressCanvases();
+      ctx.fillStyle = "#14171c";
+      ctx.fillRect(0, 0, out.width, out.height);
+      const views = [[cv.main, curName, curColor]].concat(comparing && cv.compare ? [[cv.compare, keptName, keptColor]] : []);
+      let x = 0;
+      views.forEach(([c, name, color]) => {
+        const w = Math.round((c.width / c.height) * H);
+        if (c.width && c.height) ctx.drawImage(c, x, 0, w, H);
+        if (comparing) {
+          ctx.font = "600 " + Math.round(22 * k) + "px system-ui, sans-serif";
+          const tw = ctx.measureText(name).width;
+          ctx.fillStyle = "rgba(20,23,28,0.75)";
+          ctx.fillRect(x + 12 * k, 12 * k, tw + 24 * k, 36 * k);
+          ctx.fillStyle = color;
+          ctx.fillRect(x + 12 * k, 12 * k, 5 * k, 36 * k);
+          ctx.fillStyle = "#e7eaee";
+          ctx.textBaseline = "middle";
+          ctx.fillText(name, x + 26 * k, 30 * k);
+        }
+        x += w;
+      });
+      if (logo && logo.complete && logo.naturalWidth) {
+        ctx.globalAlpha = 0.8;
+        ctx.drawImage(logo, out.width - 60 * k, 10 * k, 50 * k, 50 * k);
+        ctx.globalAlpha = 1;
+      }
+      // The caption: the rollcage and the test, then the step.
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#e7eaee";
+      ctx.font = "600 " + Math.round(22 * k) + "px system-ui, sans-serif";
+      ctx.fillText(comparing ? testName : curName + " -- " + testName, 16 * k, H + band * 0.32);
+      ctx.fillStyle = "#9aa4b2";
+      ctx.font = Math.round(19 * k) + "px system-ui, sans-serif";
+      const step = (document.getElementById("loadTestStepLabel") || {}).textContent || "";
+      ctx.fillText(step + "   ·   Frog Racing rollcage assessment tool, for illustration only", 16 * k, H + band * 0.72);
+      raf = requestAnimationFrame(draw);
+    };
+    draw();
+    const chunks = [];
+    const rec = new MediaRecorder(out.captureStream(30), { mimeType: mime, videoBitsPerSecond: 8000000 });
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise((res) => { rec.onstop = res; });
+    const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+    let stopNow = false;
+    loadTestRecording = { stop: () => { stopNow = true; } };
+    render();
+    try {
+      ctl("seek", 0);
+      rec.start(250);
+      await wait(700);
+      ctl("play");
+      // (to the end of the push -- at most 3 minutes -- then held a moment)
+      const t0 = Date.now();
+      while (!stopNow && Date.now() - t0 < 180000) {
+        const st = CV.stressState();
+        if (!st.shown || st.t >= 1) break;
+        await wait(50);
+      }
+      ctl("pause");
+      if (!stopNow) await wait(1500);
+    } finally {
+      if (rec.state !== "inactive") rec.stop();
+      await stopped;
+      cancelAnimationFrame(raf);
+      if (CV.stressRecordSize) CV.stressRecordSize(null);
+      loadTestRecording = null;
+      render();
+    }
+    const blob = new Blob(chunks, { type: mime.split(";")[0] });
+    if (!blob.size) return;
+    const ext = /mp4/.test(mime) ? "mp4" : "webm";
+    const safe = (x) => x.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = safe(curName + (comparing ? " vs " + keptName : "") + " - " + testName) + "." + ext;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
   function loadTestReplay() {
     if (!window.CageView || !window.CageView.stressControl) return;
     window.CageView.stressControl("seek", 0);
@@ -13236,6 +13361,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       el("select", { title: "Speed", onchange: (e) => ctl("speed", parseFloat(e.target.value)) }, [0.25, 0.5, 1, 2, 4].map((x) =>
         el("option", { value: String(x), selected: x === loadTestSpeed }, [x + "×"]))),
       stepLabel,
+      el("button", { class: "btn small secondary load-test-video", title: loadTestRecording ? "Stop recording and save the video" : "Save this test's push, from the start, as a video file (the view as you've turned it" + (loadTestKept ? ", both cages" : "") + ")",
+        onclick: () => recordLoadTestVideo() }, [loadTestRecording ? "⏺ Recording… stop" : "Export video"]),
     ])]);
     let lastS = null, lastR = null;
     ctl("listen", (st) => {

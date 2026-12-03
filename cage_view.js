@@ -3454,6 +3454,28 @@
     if (compare && compare.update) compare.update(performance.now());
     a.listeners.forEach((cb) => cb({ k: Math.round(a.t * (n - 1)), n: a.n, playing: a.playing, speed: a.speed }));
   }
+  // For recording a test's push to a video (app.js): the views' canvases (the
+  // kept cage's while it's shown) and where the animation is.
+  function stressCanvases() {
+    return { main: renderer ? renderer.domElement : null, compare: compare && compare.w && compare.h ? compare.renderer.domElement : null };
+  }
+  // While recording: the views drawn at more pixels (their height at least
+  // `height`), so a small view still makes a sharp video; null: as they were.
+  let recordRatios = null;
+  function stressRecordSize(height) {
+    const rs = [renderer].concat(compare ? [compare.renderer] : []);
+    if (height) {
+      if (!recordRatios) recordRatios = rs.map((r) => [r, r.getPixelRatio()]);
+      rs.forEach((r) => {
+        const h = r.domElement.clientHeight || 1;
+        r.setPixelRatio(Math.min(4, Math.max(r.getPixelRatio(), height / h)));
+      });
+    } else if (recordRatios) {
+      recordRatios.forEach(([r, k]) => r.setPixelRatio(k));
+      recordRatios = null;
+    }
+  }
+  function stressState() { return { t: stressAnim.t, playing: stressAnim.playing, n: stressAnim.n, shown: !!stressGroup }; }
   function disposeGroup(g) { g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
   function showStress(spec) {
     onReady(() => {
@@ -3614,7 +3636,7 @@
     if (compare.update) compare.update(now);
     compare.renderer.render(compare.scene, compare.camera);
   }
-  window.CageView = { getAngle, setGussets, setHoles, setVisible, resize, init, applyState, refreshHover, setMeshTransforms, resetView, setOrbit, onReady, onPartClick, onPartDoubleClick, onPartHover, onSurfaceClick, setDriverMirrored, getMeshAxisBounds, getAllFiles, setGaps, focusShots, setDoorBends, setMainHoopLean, setBackstayAngle, setFrontRollbarAngle, setJunctionOffsets, getModeledBackstayAngle, setBackground, resetBackground, snapshot, viewImage, viewCanvas, compareCanvas, printParts, stressGeometry, showStress, showCompare, stressControl, stressSnapshot };
+  window.CageView = { getAngle, setGussets, setHoles, setVisible, resize, init, applyState, refreshHover, setMeshTransforms, resetView, setOrbit, onReady, onPartClick, onPartDoubleClick, onPartHover, onSurfaceClick, setDriverMirrored, getMeshAxisBounds, getAllFiles, setGaps, focusShots, setDoorBends, setMainHoopLean, setBackstayAngle, setFrontRollbarAngle, setJunctionOffsets, getModeledBackstayAngle, setBackground, resetBackground, snapshot, viewImage, viewCanvas, compareCanvas, printParts, stressGeometry, showStress, showCompare, stressControl, stressSnapshot, stressCanvases, stressState, stressRecordSize };
 
   function boot() {
     const container = document.getElementById("cageViewerContainer");
