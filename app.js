@@ -1736,15 +1736,41 @@
     const saved = loadAll()[state.sessionId];
     return saved ? saved.vehicle.name || "" : null;
   }
+  // (Always asks for the new one's name: a name already changed since the last save is offered as-is.)
   function startSaveAs() {
     const name = (state.vehicle.name || "").trim();
     const savedName = savedNameOfCurrent();
-    if (name && (savedName === null || name !== savedName.trim())) { saveAsNewRollcage(name); return; }
-    state.saveAsDialog = { name: name ? name + " (copy)" : "", error: "" };
+    const changed = name && (savedName === null || name !== savedName.trim());
+    state.saveAsDialog = { name: changed ? name : name ? name + " (copy)" : "", error: "" };
+    render();
+  }
+  // Rename: the open one (renameSessionId = state.sessionId) or a saved one, from the library.
+  // Only the name changes: a saved one keeps everything else as last saved, and the open one's
+  // other unsaved changes stay unsaved.
+  function startRename(sessionId) {
+    const s = sessionId === state.sessionId ? { vehicle: state.vehicle } : loadAll()[sessionId];
+    if (!s) return;
+    state.saveAsDialog = { rename: sessionId, name: (s.vehicle && s.vehicle.name) || "", error: "" };
+    render();
+  }
+  function renameSession(sessionId, name) {
+    const all = loadAll();
+    if (all[sessionId]) {
+      all[sessionId] = { ...all[sessionId], vehicle: { ...all[sessionId].vehicle, name } };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    }
+    if (sessionId === state.sessionId) state.vehicle = { ...state.vehicle, name };
     render();
   }
   function submitSaveAsDialog() {
     const name = ((state.saveAsDialog && state.saveAsDialog.name) || "").trim();
+    if (state.saveAsDialog && state.saveAsDialog.rename) {
+      if (!name) { state.saveAsDialog.error = "Enter a name."; render(); return; }
+      const id = state.saveAsDialog.rename;
+      state.saveAsDialog = null;
+      renameSession(id, name);
+      return;
+    }
     const savedName = savedNameOfCurrent();
     if (!name) { state.saveAsDialog.error = "Enter a name for the new " + NOUN + "."; render(); return; }
     if (savedName !== null && name === savedName.trim()) { state.saveAsDialog.error = "Pick a name different from the original " + NOUN + "."; render(); return; }
@@ -3062,7 +3088,7 @@
       type: "text",
       class: "save-as-name-input",
       value: dlg.name,
-      "aria-label": "New " + NOUN + " name",
+      "aria-label": dlg.rename ? NOUN.charAt(0).toUpperCase() + NOUN.slice(1) + " name" : "New " + NOUN + " name",
       oninput: (e) => { dlg.name = e.target.value; },
       onkeydown: (e) => {
         if (e.key === "Enter") submitSaveAsDialog();
@@ -3070,12 +3096,12 @@
       },
     });
     const dialog = el("div", { class: "load-dialog confirm-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "saveAsDialogTitle" }, [
-      el("h2", { id: "saveAsDialogTitle" }, ["Save as a new " + NOUN]),
-      el("p", {}, ["The original stays as it was last saved. Name the new " + NOUN + ":"]),
+      el("h2", { id: "saveAsDialogTitle" }, [dlg.rename ? "Rename the " + NOUN : "Save as a new " + NOUN]),
+      el("p", {}, [dlg.rename ? "Only its name changes." : "The original stays as it was last saved. Name the new " + NOUN + ":"]),
       input,
       dlg.error ? el("div", { class: "save-as-error" }, [dlg.error]) : null,
       el("div", { class: "toolbar confirm-dialog-actions" }, [
-        el("button", { class: "btn small", onclick: submitSaveAsDialog }, ["Save"]),
+        el("button", { class: "btn small", onclick: submitSaveAsDialog }, [dlg.rename ? "Rename" : "Save"]),
         el("button", { class: "btn small secondary", onclick: cancel }, ["Cancel"]),
       ]),
     ]);
@@ -3420,6 +3446,7 @@
         date: "Saved " + new Date(s.updatedAt).toLocaleString() + (s.vehicle.server ? " · online " + s.vehicle.server.digitalNumber : ""),
         actions: pick ? pickAction("saved:" + s.sessionId) : [
           el("button", { class: "btn small", onclick: openSelected(() => loadSession(s.sessionId)) }, ["Load"]),
+          el("button", { class: "btn small secondary", onclick: () => startRename(s.sessionId) }, ["Rename"]),
           el("button", { class: "btn small secondary", disabled: state.pdfReportStatus === "generating", onclick: () => pdfReportForSaved(s.sessionId) }, [state.pdfReportStatus === "generating" ? "Generating…" : CFG.logbook ? "PDF report" : "Rollcage PDF report"]),
           el("button", { class: "btn small secondary", onclick: () => exportSavedSessionToFile(s.sessionId) }, ["Export to file"]),
           el("button", { class: "btn small secondary", title: "Download it as a 3D-printable model (.3mf, for Bambu Studio, PrusaSlicer, OrcaSlicer...)", onclick: () => openPrintDialog(s) }, [".3mf 3D print file"]),
@@ -3607,6 +3634,7 @@
           el("button", { class: "btn small", onclick: () => { state.libraryOpen = false; state.libraryNotice = null; libraryCurrentShot = null; render(); } }, ["Back to editing"]),
           el("button", { class: "btn small" + (state.dirty ? "" : " secondary"), onclick: saveWithFlash }, [state.justSaved ? "Saved ✓" : "Save"]),
           el("button", { class: "btn small secondary", title: "Save as a new " + NOUN + ", leaving the original as it was last saved", onclick: startSaveAs }, ["Save as…"]),
+          el("button", { class: "btn small secondary", title: "Change its name (nothing else)", onclick: () => startRename(state.sessionId) }, ["Rename…"]),
         ]),
         el("div", { class: "library-actions-col" }, [
           el("button", { class: "btn small secondary", disabled: state.pdfReportStatus === "generating" || !state.pathId, onclick: generatePdfReport },
