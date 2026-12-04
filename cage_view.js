@@ -554,6 +554,13 @@
           for (let i = 2; i < positions.length; i += 3) { lo = Math.min(lo, positions[i]); hi = Math.max(hi, positions[i]); }
           if (hi - lo > 10) positions = subdivideAlongAxis(positions, 2, Math.ceil((hi - lo) / 2));
         }
+        // (253-9's X bars, straight end to end, can be bent outward at their
+        // crossing -- doorProfile: the same, along the car.)
+        if (/^(Left|Right) door bar [12]-  253-9\.stl$/.test(file)) {
+          let lo = Infinity, hi = -Infinity;
+          for (let i = 0; i < positions.length; i += 3) { lo = Math.min(lo, positions[i]); hi = Math.max(hi, positions[i]); }
+          if (hi - lo > 10) positions = subdivideAlongAxis(positions, 0, Math.ceil((hi - lo) / 2));
+        }
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
         const ghostColors = new Float32Array(positions.length);
@@ -1294,6 +1301,9 @@
   // end to its front / rear bend, null = as modeled), bends: 1 or 2, from:
   // the bar whose bends to follow (a bend gusset follows its upper bar) }.
   let doorBends = {};
+  // The door bar at each side's 253-15 junction, as setGussets last had it
+  // ("x", "upper", "bent1", "bent2": which GUSSET_DATA points apply).
+  let gussetVariant = {};
   const bendKnotCache = new Map();
   // A bend bar's ends and bends along the car (world x, front = low x), read
   // off its undeformed centerline: { xf, xr, bends: [x, ...], at(x) -> the
@@ -1355,6 +1365,25 @@
   // its measured place, keeping its height.
   function bendRemap(spec, knots, centerY) {
     const { xf, xr, bends, at } = knots;
+    const { to, outs, sign } = bendPlan(spec, knots, centerY);
+    const xs = [xf].concat(bends, [xr]);
+    const knotsFrom = [knots.a].concat(bends.map((x) => at(x)), [knots.c]);
+    const knotsTo = knotsFrom.map((p, i) => (i === 0 || i === knotsFrom.length - 1 ? p.clone() : new THREE.Vector3(to[i - 1], p.y + sign * outs[i - 1], p.z)));
+    return (v) => {
+      let i = 0;
+      while (i < xs.length - 2 && v.x > xs[i + 1]) i++;
+      const a = knotsFrom[i], b = knotsFrom[i + 1];
+      const t = (v.x - a.x) / Math.max(1e-6, b.x - a.x);
+      const p = a.clone().lerp(b, t);
+      const q = knotsTo[i].clone().lerp(knotsTo[i + 1], t);
+      v.add(q.sub(p));
+    };
+  }
+  // Where a bend bar's bends go (along the car, `to`) and how far each is
+  // bent outward toward the door (`outs`, cm; `sign`: which way along y
+  // that is).
+  function bendPlan(spec, knots, centerY) {
+    const { xf, xr, bends } = knots;
     const to = bends.slice();
     // spec.frontFrac / rearFrac: the same as a share of the bar's length
     // along the car (of W), else spec.front / rear in cm.
@@ -1370,8 +1399,6 @@
     }
     for (let i = 0; i < to.length; i++) to[i] = Math.max(xf + 6, Math.min(xr - 6, to[i]));
     if (to.length === 2 && to[1] < to[0] + 1) to[1] = Math.min(xr - 5, to[0] + 1);
-    const xs = [xf].concat(bends, [xr]);
-    const knotsFrom = [knots.a].concat(bends.map((x) => at(x)), [knots.c]);
     // Bent outward at the bends (spec.outFrontDeg / outRearDeg, seen from
     // above): each bend that far toward the door, as the front stretch's
     // angle puts the front bend and the rear one's the rear bend (one angle
@@ -1381,16 +1408,71 @@
     const outF = tf != null ? (to[0] - xf) * tf : null, outR = tr != null ? (xr - to[to.length - 1]) * tr : null;
     const outs = to.length === 1 ? [outF || 0] : [outF != null ? outF : outR || 0, outR != null ? outR : outF || 0];
     const sign = centerY == null || knots.a.y >= centerY ? 1 : -1;
-    const knotsTo = knotsFrom.map((p, i) => (i === 0 || i === knotsFrom.length - 1 ? p.clone() : new THREE.Vector3(to[i - 1], p.y + sign * outs[i - 1], p.z)));
-    return (v) => {
-      let i = 0;
-      while (i < xs.length - 2 && v.x > xs[i + 1]) i++;
-      const a = knotsFrom[i], b = knotsFrom[i + 1];
-      const t = (v.x - a.x) / Math.max(1e-6, b.x - a.x);
-      const p = a.clone().lerp(b, t);
-      const q = knotsTo[i].clone().lerp(knotsTo[i + 1], t);
-      v.add(q.sub(p));
-    };
+    return { to, outs, sign };
+  }
+  // A side's door bars bent outward, as their sideways move along the car:
+  // { xs, ys } (world x, world y move), 0 at the bars' ends -- for the bend
+  // bars (bendPlan), or the X (spec.xPair: its 2 straight bars, bent at
+  // their crossing by spec.xOutDeg, the front stretch's angle). Null when
+  // nothing's bent outward.
+  function doorProfile(file, spec, centerY) {
+    if (spec.xPair) {
+      if (!spec.xOutDeg) return null;
+      const k = spec.xPair.map((f) => bendKnots(f, 1));
+      if (k.some((x) => !x)) return null;
+      // (where the 2 bars cross, seen from the side: the same height)
+      const zAt = (kn, x) => kn.a.z + ((kn.c.z - kn.a.z) * (x - kn.a.x)) / Math.max(1e-6, kn.c.x - kn.a.x);
+      const xf = Math.min(k[0].xf, k[1].xf), xr = Math.max(k[0].xr, k[1].xr);
+      const s0 = (k[0].c.z - k[0].a.z) / Math.max(1e-6, k[0].c.x - k[0].a.x), s1 = (k[1].c.z - k[1].a.z) / Math.max(1e-6, k[1].c.x - k[1].a.x);
+      let xc = Math.abs(s0 - s1) > 1e-4 ? k[0].a.x + (zAt(k[1], k[0].a.x) - k[0].a.z) / (s0 - s1) : (xf + xr) / 2;
+      xc = Math.max(xf + 6, Math.min(xr - 6, xc));
+      const sign = centerY == null || k[0].a.y >= centerY ? 1 : -1;
+      return { xs: [xf, xc, xr], ys: [0, sign * (xc - xf) * Math.tan((spec.xOutDeg * Math.PI) / 180), 0] };
+    }
+    if (!spec.outFrontDeg && !spec.outRearDeg) return null;
+    const knots = bendKnots(spec.from || file, spec.bends);
+    if (!knots) return null;
+    const { to, outs, sign } = bendPlan(spec, knots, centerY);
+    return { xs: [knots.xf].concat(to, [knots.xr]), ys: [0].concat(outs.map((o) => sign * o), [0]) };
+  }
+  // A part welded to a side's door bars, moved out with them (prof: that
+  // side's doorProfile): its sideways move at a world point, or null for a
+  // part that isn't one. 253-15's lower / upper piece: by the door bar's move
+  // at its end there (its top / bottom), down to none at its other end; its
+  // one-piece build's side gusset: from none at the 253-15 to the door bar's
+  // move at the door bar; the gussets at the 253-15 junction and at the X:
+  // the door bar's move under them.
+  function doorFollower(file, prof, mesh, side) {
+    const piece = /^253-15 (left|right) (lower|upper)\.stl$/.exec(file);
+    if (piece) {
+      const base = mesh.userData.basePositions, v = new THREE.Vector3();
+      let zLo = Infinity, zHi = -Infinity;
+      for (let i = 0; i < base.length; i += 3) { v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix); zLo = Math.min(zLo, v.z); zHi = Math.max(zHi, v.z); }
+      const atTop = piece[2] === "lower";
+      let sx = 0, n = 0;
+      for (let i = 0; i < base.length; i += 3) {
+        v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix);
+        if (atTop ? v.z > zHi - 2 : v.z < zLo + 2) { sx += v.x; n++; }
+      }
+      if (!n || zHi - zLo < 1) return null;
+      const dJ = profileAt(prof, sx / n);
+      return (q) => dJ * Math.max(0, Math.min(1, atTop ? (q.z - zLo) / (zHi - zLo) : (zHi - q.z) / (zHi - zLo)));
+    }
+    if (/^253-15 side gusset (left|right)\.stl$/.test(file)) {
+      const all = GUSSET_DATA.side[file], d = all && (all[gussetVariant[side]] || all.x);
+      if (!d) return null;
+      const P = new THREE.Vector3(...d.P15), ab = new THREE.Vector3(...d.PD).sub(P);
+      return (q) => profileAt(prof, q.x) * Math.max(0, Math.min(1, q.clone().sub(P).dot(ab) / Math.max(1e-6, ab.lengthSq())));
+    }
+    if (/^253-15 gusset (left|right) /.test(file) || /^Door bar gusset (front|rear|upper|lower) (left|right)\./.test(file)) return (q) => profileAt(prof, q.x);
+    return null;
+  }
+  function profileAt(pr, x) {
+    const { xs, ys } = pr;
+    if (x <= xs[0] || x >= xs[xs.length - 1]) return 0;
+    let i = 0;
+    while (i < xs.length - 2 && x > xs[i + 1]) i++;
+    return ys[i] + ((ys[i + 1] - ys[i]) * (x - xs[i])) / Math.max(1e-6, xs[i + 1] - xs[i]);
   }
 
   // How far (model units, cm) an offset moves its end: the distance entered,
@@ -1881,6 +1963,16 @@
       }
       return 0;
     };
+    // Each side's door bars bent outward (doorProfile): what's welded to them
+    // along the way -- the X's bars, 253-15's 2 pieces where they meet the
+    // door bar, the gussets there and at the X -- moves out with them.
+    const doorOut = {};
+    Object.keys(doorBends).forEach((f) => {
+      const m = /^(Left|Right) door bar/.exec(f);
+      if (!m || doorOut[m[1].toLowerCase()]) return;
+      const pr = doorProfile(f, doorBends[f], a.centerY);
+      if (pr) doorOut[m[1].toLowerCase()] = pr;
+    });
     Object.keys(meshes).forEach((file) => {
       if (LEAN_EXEMPT.has(file)) return;
       const mesh = meshes[file];
@@ -1890,9 +1982,13 @@
       const offs = a.hoopTopWidth ? junctionOffsets.filter((o) => o.file === file) : [];
       const follows = hostMoves.length && FOLLOWS_BACKSTAY.test(file);
       const bend = doorBends[file];
-      const bendKnot = bend ? bendKnots(bend.from || file, bend.bends) : null;
-      const remapX = bend && bendKnot ? bendRemap(bend, bendKnot, a.centerY) : null;
-      const key = k === 0 && kt === 0 && shift === 0 && frontK === 0 && upperK === 0 && !zDrop && !offs.length && !follows && !remapX ? "0" : k.toFixed(6) + "|" + kt.toFixed(6) + "|" + shift.toFixed(3) + "|" + frontK.toFixed(6) + "|" + upperK.toFixed(6) + "|" + plan.s.toFixed(4) + "|" + JSON.stringify(offs) + "|" + (follows ? hostKey : "") + "|" + (remapX ? JSON.stringify(bend) : "") + "|" + mesh.matrix.elements.map((e) => e.toFixed(3)).join(",");
+      const sideM = /(^|\s)(left|right)[ .]/i.exec(file);
+      const prof = sideM ? doorOut[sideM[2].toLowerCase()] : null;
+      const bendKnot = bend && !bend.xPair ? bendKnots(bend.from || file, bend.bends) : null;
+      const remapX = bend && bend.xPair ? (prof ? (q) => { q.y += profileAt(prof, q.x); } : null)
+        : bend && bendKnot ? bendRemap(bend, bendKnot, a.centerY) : null;
+      const doorDy = prof && !bend ? doorFollower(file, prof, mesh, sideM[2].toLowerCase()) : null;
+      const key = k === 0 && kt === 0 && shift === 0 && frontK === 0 && upperK === 0 && !zDrop && !offs.length && !follows && !remapX && !doorDy ? "0" : k.toFixed(6) + "|" + kt.toFixed(6) + "|" + shift.toFixed(3) + "|" + frontK.toFixed(6) + "|" + upperK.toFixed(6) + "|" + plan.s.toFixed(4) + "|" + JSON.stringify(offs) + "|" + (follows ? hostKey : "") + "|" + (remapX ? JSON.stringify(bend) : "") + "|" + (doorDy || (bend && bend.xPair) ? JSON.stringify(prof) : "") + "|" + mesh.matrix.elements.map((e) => e.toFixed(3)).join(",");
       if ((mesh.userData.leanKey || "0") === key) return;
       mesh.userData.leanKey = key;
       const geometry = mesh.geometry;
@@ -2013,7 +2109,9 @@
             dAngles += fx - latDx(v.x, v.z);
             dz = fz;
           }
+          const dyDoor = doorDy ? doorDy(v) : 0;
           if (remapX) remapX(v);
+          v.y += dyDoor;
           if (follow) {
             const t = Math.max(0, Math.min(1, (follow.comp(v) - follow.lo) / follow.span));
             v.y += follow.sLo + (follow.sHi - follow.sLo) * t;
@@ -3094,6 +3192,7 @@
   function setGussets(spec) {
     onReady(() => {
       const sizes = (spec && spec.sizes) || {}, variants = (spec && spec.doorVariant) || {}, designs = (spec && spec.designs) || {};
+      gussetVariant = variants;
       let changed = false;
       const replace = (mesh, positions) => {
         mesh.userData.basePositions = positions;

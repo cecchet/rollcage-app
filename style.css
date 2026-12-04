@@ -1143,6 +1143,10 @@ body.wide-layout #library-dialog { max-width: 2060px; }
 .whats-new-list li { margin-bottom: 6px; }
 .whats-new-list strong { color: var(--text, inherit); }
 .whats-new-note { font-size: 13px; }
+/* the What's new video: as wide as fits, 16:9 */
+.whats-new-dialog.whats-new-video { max-width: 760px; width: calc(100vw - 32px); box-sizing: border-box; }
+.whats-new-video-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; margin: 0 0 12px; background: #000; border-radius: 8px; overflow: hidden; }
+.whats-new-video-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .load-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .load-dialog-header h2 { margin: 0; }
 .library-search { width: 100%; box-sizing: border-box; margin-bottom: 10px; }

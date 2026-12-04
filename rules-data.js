@@ -1943,9 +1943,9 @@
       ],
       visuallyVerifiable: true, hardFail: true,
     },
-    // How far 253-9's bend bars are bent outward at their bends -- the
-    // central part offset toward the door (Y+), which the FIA allows for
-    // door bars without intersection: each slanted stretch's angle off the
+    // How far 253-9's door bars are bent outward -- the central part offset
+    // toward the door (Y+), which the FIA allows: the 2 bend bars at their
+    // bends, the X at its crossing. Each slanted stretch's angle off the
     // straight line between the bar's two ends, seen from above. For the 3D
     // model only; no rule on it.
     {
@@ -1954,15 +1954,18 @@
       category: "Door bars -- 253-9 (X bar design)",
       requirement: "recommended",
       reference: "",
-      description: "Optional, per side: how far the 2 bend bars are bent outward (toward the door) at their bends, as the angle seen from above between each slanted stretch and the straight line between the bar's two ends -- 0 = straight. With 2 bends, the front and rear stretches each have their own angle.",
-      embedIn: "door_9_2bar_dims",
-      showIf: DOOR_9BENT_SHOWIF,
+      description: "Optional, per side: how far the door bars are bent outward (toward the door) -- the 2 bend bars at their bends, the X at its crossing -- as the angle seen from above between the front slanted stretch and the straight line between the bar's two ends (0 = straight). With 2 bends per bar, the rear stretch has its own angle too. For the 3D model only.",
+      showIf: { any: DOOR_9BENT_SHOWIF.any.concat(DOOR_9X_SHOWIF.any) },
+      diagram: "253-9-outward-angle",
       evaluationType: "table",
       rows: (getAnswer) => {
         const rows = [];
-        door9bentSides(getAnswer).forEach((side) => {
+        ["left", "right"].forEach((side) => {
           const cap = side === "left" ? "Left side" : "Right side";
-          if (door9Bends(getAnswer("door_bars_" + side).value) === "2") rows.push({ id: side + "_front", label: cap + ", front stretch" }, { id: side + "_rear", label: cap + ", rear stretch" });
+          const v = getAnswer("door_bars_" + side).value;
+          if (isDoor9Intersection(v)) rows.push({ id: side + "_front", label: cap + " (X)" });
+          else if (!isDoor9Bent(v)) return;
+          else if (door9Bends(v) === "2") rows.push({ id: side + "_front", label: cap + ", front stretch" }, { id: side + "_rear", label: cap + ", rear stretch" });
           else rows.push({ id: side + "_front", label: cap });
         });
         return rows;
@@ -1980,7 +1983,7 @@
       reference: "2020 FIA 253 Ch.8.3.2.1.2",
       description: "Each bend of the 2 bend bars sits in Zone A: at least 300mm (11.8in) behind the front lateral and at least 200mm (7.9in) ahead of the main rollbar, measured along the car. First, per side, W (the front lateral to the main rollbar) and the gap between the 2 bars (at most D). Then each bar: with 1 bend per bar, measure both to that bend (with W, any 2 of the 3 fill in the third); with 2 bends, the front lateral to the front bend and the rear bend to the main rollbar. The upper and lower bars bend at the same places.",
       showIf: DOOR_9BENT_SHOWIF,
-      diagram: ["253-9-bend-positions", "253-9-outward-angle"],
+      diagram: "253-9-bend-positions",
       evaluationType: "table",
       rows: (getAnswer) => {
         const rows = [];

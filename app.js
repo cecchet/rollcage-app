@@ -3116,11 +3116,40 @@
 
   // "What's new": shown once to someone coming back after an update (a
   // first visit gets the app tour instead, and this is marked seen then).
-  // A new id shows it again; its text says what changed.
-  const WHATS_NEW = { id: "2026-11-load-test-simulations" };
+  // A new id shows it again; WHATS_NEW.render says what changed. Now: the
+  // past month's features in a short video (renderWhatsNewVideo). Part 9's
+  // own (renderWhatsNewLoadTest, id "2026-11-load-test-simulations") waits
+  // for its release.
+  const WHATS_NEW = { id: "2026-12-new-features-video", video: "kZicteB9qNM", render: (holder) => renderWhatsNewVideo(holder) };
   function closeWhatsNew() { state.whatsNewOpen = false; render(); }
   function renderWhatsNew(holder) {
     if (!state.whatsNewOpen || state.tour) return;
+    WHATS_NEW.render(holder);
+  }
+  function renderWhatsNewVideo(holder) {
+    const closeBtn = el("button", { class: "btn small", onclick: closeWhatsNew }, ["Close"]);
+    const dialog = el("div", { class: "load-dialog confirm-dialog whats-new-dialog whats-new-video", role: "dialog", "aria-modal": "true", "aria-labelledby": "whatsNewTitle" }, [
+      el("div", { class: "whats-new-tag" }, ["What's new"]),
+      el("h2", { id: "whatsNewTitle" }, ["New in this version"]),
+      el("p", {}, ["A quick look at what's been added to the Rollcage assessment tool over the past month."]),
+      el("div", { class: "whats-new-video-frame" }, [
+        el("iframe", {
+          src: "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(WHATS_NEW.video) + "?rel=0",
+          title: "What's new in the Rollcage assessment tool", allow: "encrypted-media; picture-in-picture; fullscreen", allowfullscreen: "",
+          referrerpolicy: "strict-origin-when-cross-origin",
+        }),
+      ]),
+      el("div", { class: "toolbar confirm-dialog-actions" }, [
+        el("a", { class: "btn small secondary", href: "https://youtu.be/" + encodeURIComponent(WHATS_NEW.video), target: "_blank", rel: "noopener" }, ["Open on YouTube"]),
+        closeBtn,
+      ]),
+    ]);
+    const overlay = el("div", { class: "modal-overlay" }, [dialog]);
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) closeWhatsNew(); });
+    holder.appendChild(overlay);
+    closeBtn.focus();
+  }
+  function renderWhatsNewLoadTest(holder) {
     const tryBtn = el("button", { class: "btn small", onclick: () => {
       state.whatsNewOpen = false; state.libraryOpen = false; state.activeTab = LOAD_TEST_PHASE; render(); window.scrollTo(0, 0);
     } }, ["Try it in " + partName(LOAD_TEST_PHASE)]);
@@ -14118,6 +14147,15 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const out = {};
     ["left", "right"].forEach((side) => {
       const doorVal = getAnswer("door_bars_" + side).value;
+      // The X bent outward at its crossing: both its bars (the half bars are
+      // drawn as one, cut at the crossing).
+      if (isDoor9Intersection(doorVal)) {
+        const deg = door9OutDeg(side, "front");
+        const cap = side === "left" ? "Left" : "Right";
+        const pair = [cap + " door bar 1-  253-9.stl", cap + " door bar 2-  253-9.stl"];
+        if (deg != null) pair.forEach((f) => { out[f] = { xPair: pair, xOutDeg: deg }; });
+        return;
+      }
       if (!isDoor9Bent(doorVal)) return;
       const bends = door9Bends(doorVal) === "2" ? 2 : 1;
       const [upper, lower] = door9BentFiles(side);
@@ -14581,10 +14619,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (Not over a start screen that keeps the editor hidden -- CFG.startHidden.)
     if (!tourSeen && !CFG.startHidden) setTimeout(() => { if (!state.tour) startTour("app"); }, 800);
     // Coming back after an update: what's new, once (a first visit had the tour: nothing new to it).
-    // (Only once there's something to show: Part 9 still in review and not on here, nothing's marked seen.)
+    // (The rollcage app's own features: not on the logbook sites.)
     let whatsNewSeen = true;
-    if (LOAD_TEST_ON) try { whatsNewSeen = localStorage.getItem(CFG.whatsNewKey) === WHATS_NEW.id; localStorage.setItem(CFG.whatsNewKey, WHATS_NEW.id); } catch (e) { /* storage blocked -- skip */ }
-    if (tourSeen && !whatsNewSeen && LOAD_TEST_ON && !CFG.startHidden) setTimeout(() => { if (!state.tour) { state.whatsNewOpen = true; render(); } }, 800);
+    if (!CFG.logbook) try { whatsNewSeen = localStorage.getItem(CFG.whatsNewKey) === WHATS_NEW.id; localStorage.setItem(CFG.whatsNewKey, WHATS_NEW.id); } catch (e) { /* storage blocked -- skip */ }
+    if (tourSeen && !whatsNewSeen && !CFG.startHidden) setTimeout(() => { if (!state.tour) { state.whatsNewOpen = true; render(); } }, 800);
     if (CFG.startHidden) setWorkspaceShown(false);
     syncWideLayout();
     const tutorialLink = document.getElementById("tutorialVideoLink");
