@@ -254,6 +254,8 @@
   D["253-9-bend-positions"] = wide("253-9_bend_positions.png");
   D["253-9-bend-gusset-1"] = wide("253-9_bend_gusset_1_bend.png");
   D["253-9-bend-gusset-2"] = wide("253-9_bend_gusset_2_bends.png");
+  // (the outward bend at the bends, seen from above -- drawn for the app)
+  D["253-9-outward-angle"] = wide("253-9_outward_angle.png");
 
   // ---- 253-15 in one piece passing beside the upper door bar (they don't
   // intersect): the 2 tubes cross (about square to each other) S apart, in

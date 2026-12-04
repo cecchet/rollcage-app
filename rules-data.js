@@ -643,7 +643,7 @@
       hideNotes: true,
       requirement: "required",
       reference: "",
-      description: "The lower part of the front pillar must be near-vertical, with no bends below where it ceases to follow the windscreen pillar, and a maximum angle of 10 degrees to the vertical towards the rear. Optionally, the upper part's angle (along the windscreen pillar), also from the vertical: no rule limits it. The 3D model's front legs tilt to the angles entered, and the bend between the two parts moves to match.",
+      description: "The lower part of the front pillar must be near-vertical, with no bends below where it ceases to follow the windscreen pillar, and a maximum angle of 10 degrees to the vertical towards the rear. Optionally, the upper part's angle (along the windscreen pillar), also from the vertical: no rule limits it. The 3D model's front laterals take the angles entered: the upright leg and the roof keep their shape and the pillar between them gets longer or shorter. A pillar laid back so far its top would pass the door bars' X stops there, lower -- the roof and the main rollbar come down to it, as on a low-roofed car.",
       evaluationType: "numeric",
       fields: [
         { key: "bend_count", label: "Number of bends below where it ceases to follow the windscreen pillar", unit: "bends", compare: { op: "lte", value: 0 } },
@@ -1943,6 +1943,35 @@
       ],
       visuallyVerifiable: true, hardFail: true,
     },
+    // How far 253-9's bend bars are bent outward at their bends -- the
+    // central part offset toward the door (Y+), which the FIA allows for
+    // door bars without intersection: each slanted stretch's angle off the
+    // straight line between the bar's two ends, seen from above. For the 3D
+    // model only; no rule on it.
+    {
+      id: "door_9_outward",
+      name: "253-9 outward bend",
+      category: "Door bars -- 253-9 (X bar design)",
+      requirement: "recommended",
+      reference: "",
+      description: "Optional, per side: how far the 2 bend bars are bent outward (toward the door) at their bends, as the angle seen from above between each slanted stretch and the straight line between the bar's two ends -- 0 = straight. With 2 bends, the front and rear stretches each have their own angle.",
+      embedIn: "door_9_2bar_dims",
+      showIf: DOOR_9BENT_SHOWIF,
+      evaluationType: "table",
+      rows: (getAnswer) => {
+        const rows = [];
+        door9bentSides(getAnswer).forEach((side) => {
+          const cap = side === "left" ? "Left side" : "Right side";
+          if (door9Bends(getAnswer("door_bars_" + side).value) === "2") rows.push({ id: side + "_front", label: cap + ", front stretch" }, { id: side + "_rear", label: cap + ", rear stretch" });
+          else rows.push({ id: side + "_front", label: cap });
+        });
+        return rows;
+      },
+      columns: [
+        { key: "angle", label: "Outward angle, seen from above (degrees, 0 = straight; optional)", type: "number", optional: true, compare: { op: "between", min: 0, max: 45 } },
+      ],
+      visuallyVerifiable: false,
+    },
     {
       id: "door_9_2bar_dims",
       name: "253-9 bend positions",
@@ -1951,7 +1980,7 @@
       reference: "2020 FIA 253 Ch.8.3.2.1.2",
       description: "Each bend of the 2 bend bars sits in Zone A: at least 300mm (11.8in) behind the front lateral and at least 200mm (7.9in) ahead of the main rollbar, measured along the car. First, per side, W (the front lateral to the main rollbar) and the gap between the 2 bars (at most D). Then each bar: with 1 bend per bar, measure both to that bend (with W, any 2 of the 3 fill in the third); with 2 bends, the front lateral to the front bend and the rear bend to the main rollbar. The upper and lower bars bend at the same places.",
       showIf: DOOR_9BENT_SHOWIF,
-      diagram: "253-9-bend-positions",
+      diagram: ["253-9-bend-positions", "253-9-outward-angle"],
       evaluationType: "table",
       rows: (getAnswer) => {
         const rows = [];

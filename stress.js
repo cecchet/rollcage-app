@@ -326,8 +326,10 @@
   function cachedTubes(part) {
     const p = part.positions;
     let h = p.length;
-    const step = Math.max(1, Math.floor(p.length / 97));
-    for (let i = 0; i < p.length; i += step) h = (h * 31 + Math.round(p[i] * 10)) | 0;
+    // (whole vertices, all 3 coordinates: a mesh only moved up or down -- the
+    // roof come down -- is a new one too)
+    const step = 3 * Math.max(1, Math.floor(p.length / 3 / 97));
+    for (let i = 0; i + 2 < p.length; i += step) h = (((h * 31 + Math.round(p[i] * 10)) * 31 + Math.round(p[i + 1] * 10)) * 31 + Math.round(p[i + 2] * 10)) | 0;
     const key = part.file + "|" + h;
     if (!tubeCache.has(key)) {
       if (tubeCache.size > 300) tubeCache.clear();
@@ -1799,6 +1801,8 @@
     const hoop = barNodes(opts.mainHoop);
     if (!hoop.length) return { error: "No main hoop on the cage as drawn." };
     const hoopFront = Math.min(...hoop.map((n) => nodes[n][0]));
+    // (A leaning hoop's front at a height -- its foremost point may be at its foot only.)
+    const hoopFrontAt = (z) => { const near = hoop.filter((n) => Math.abs(nodes[n][2] - z) <= 150); return near.length ? Math.min(...near.map((n) => nodes[n][0])) : hoopFront; };
     const zTopAll = Math.max(...live.map((n) => nodes[n][2]));
     const hasFrontHoop = live.some((n) => nodes[n][2] >= zTopAll - 400 && nodes[n][0] < hoopFront - 300);
     const frontHoopNodes = opts.frontHoop ? barNodes(opts.frontHoop) : [];
@@ -1810,7 +1814,20 @@
       const score = (n) => nodes[n][2] - 0.3 * nodes[n][0] + out(n);
       // (on the front hoop's own tubes when there are any -- not a reinforcement's stub past the corner)
       const pool = frontHoopNodes.length ? frontHoopNodes : live;
-      const roof = pool.filter((n) => nodes[n][2] >= zTopAll - 400 && out(n) > 0 && nodes[n][0] < hoopFront - 150);
+      let roof = pool.filter((n) => nodes[n][2] >= zTopAll - 400 && out(n) > 0 && nodes[n][0] < hoopFrontAt(nodes[n][2]) - 150);
+      // (Where a member across the car -- the transverse member -- meets it,
+      // when one does: a pillar laid back far enough would otherwise score
+      // higher at its foot than at the roof.)
+      const across = new Set();
+      bars.forEach((b) => {
+        if (opts.frontHoop && opts.frontHoop(b.file)) return;
+        if (opts.mainHoop && opts.mainHoop(b.file)) return;
+        const ns = (b.nodes || []).filter((n) => nodes[n]);
+        if (ns.some((n) => nodes[n][1] < yMid - 100) && ns.some((n) => nodes[n][1] > yMid + 100)) ns.forEach((n) => across.add(n));
+      });
+      const zRoof = Math.max(...roof.map((n) => nodes[n][2]));
+      const met = roof.filter((n) => across.has(n) && nodes[n][2] >= zRoof - 150);
+      if (met.length) roof = met;
       roof.sort((a, b) => score(b) - score(a));
       return roof[0];
     };
@@ -1886,7 +1903,7 @@
           if (seen.has(o)) return;
           const v = sub(nodes[o], nodes[cur]), L = len(v);
           if (L < 1 || v[2] > -0.05 * L) return; // (down only)
-          if (nodes[o][0] >= hoopFront - 150) return; // (not toward the main hoop)
+          if (nodes[o][0] >= hoopFrontAt(nodes[o][2]) - 150) return; // (not toward the main hoop)
           const d = mul(v, 1 / L);
           // (The first step goes down and forward -- the pillar, not the roof rail.)
           const turn = prevDir ? 1 - dot(d, prevDir) : d[2] + 0.5 * d[0];
@@ -1896,10 +1913,13 @@
         });
         if (!best) break;
         // (Upright now: the windshield lateral ends here.)
-        if (Math.hypot(best.d[0], best.d[1]) < 0.25 * Math.abs(best.d[2])) break;
+        const step = dist(nodes[best.o], nodes[cur]);
+        if (step >= 40 && Math.hypot(best.d[0], best.d[1]) < 0.25 * Math.abs(best.d[2])) break;
         run.push(best.e);
         seen.add(best.o);
-        prevDir = best.d; prevBar = best.e.bar; cur = best.o;
+        // (A step of a few mm -- a junction's node set a little off the tube's line -- neither sets the way on nor ends the run.)
+        if (step >= 40) prevDir = best.d;
+        prevBar = best.e.bar; cur = best.o;
       }
       return run;
     };

@@ -545,7 +545,15 @@
         if (!r.ok) throw new Error(r.status + " for " + file);
         return r.arrayBuffer();
       }).then((buf) => {
-        const positions = parseBinarySTL(buf);
+        let positions = parseBinarySTL(buf);
+        // The front rollbar's angles reshape the laterals (frontLegShift) --
+        // cut their long triangles into short slices up the height so the
+        // rounded bends follow.
+        if (/^Front (left|right) lateral/.test(file)) {
+          let lo = Infinity, hi = -Infinity;
+          for (let i = 2; i < positions.length; i += 3) { lo = Math.min(lo, positions[i]); hi = Math.max(hi, positions[i]); }
+          if (hi - lo > 10) positions = subdivideAlongAxis(positions, 2, Math.ceil((hi - lo) / 2));
+        }
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
         const ghostColors = new Float32Array(positions.length);
@@ -1254,7 +1262,7 @@
   let twistDeg = 0;
   let backstayDeg = null; // null = as modeled
   let frontDeg = null;    // null = as modeled
-  let frontUpperDeg = null; // the front legs' upper part (see frontUpperWeight); null = as modeled
+  let frontUpperDeg = null; // the front legs' upper part (see frontLegShift); null = as modeled
   // Bar ends entered as off their junction (over 100mm), drawn visibly
   // off it: [{ file, end: "top"|"bottom"|"front"|"rear", move, frac? }]
   // (front/rear pick the end by fore/aft position, for a near-level bar
@@ -1345,7 +1353,7 @@
   // the centerline), so the tube stays round and the stretches stay joined
   // at the bends. The bar's ends stay put; each bend moves along the car to
   // its measured place, keeping its height.
-  function bendRemap(spec, knots) {
+  function bendRemap(spec, knots, centerY) {
     const { xf, xr, bends, at } = knots;
     const to = bends.slice();
     // spec.frontFrac / rearFrac: the same as a share of the bar's length
@@ -1364,7 +1372,16 @@
     if (to.length === 2 && to[1] < to[0] + 1) to[1] = Math.min(xr - 5, to[0] + 1);
     const xs = [xf].concat(bends, [xr]);
     const knotsFrom = [knots.a].concat(bends.map((x) => at(x)), [knots.c]);
-    const knotsTo = knotsFrom.map((p, i) => (i === 0 || i === knotsFrom.length - 1 ? p.clone() : new THREE.Vector3(to[i - 1], p.y, p.z)));
+    // Bent outward at the bends (spec.outFrontDeg / outRearDeg, seen from
+    // above): each bend that far toward the door, as the front stretch's
+    // angle puts the front bend and the rear one's the rear bend (one angle
+    // given with 2 bends: the stretch between them parallel to the car).
+    const tan = (deg) => (deg ? Math.tan((deg * Math.PI) / 180) : null);
+    const tf = tan(spec.outFrontDeg), tr = tan(spec.outRearDeg);
+    const outF = tf != null ? (to[0] - xf) * tf : null, outR = tr != null ? (xr - to[to.length - 1]) * tr : null;
+    const outs = to.length === 1 ? [outF || 0] : [outF != null ? outF : outR || 0, outR != null ? outR : outF || 0];
+    const sign = centerY == null || knots.a.y >= centerY ? 1 : -1;
+    const knotsTo = knotsFrom.map((p, i) => (i === 0 || i === knotsFrom.length - 1 ? p.clone() : new THREE.Vector3(to[i - 1], p.y + sign * outs[i - 1], p.z)));
     return (v) => {
       let i = 0;
       while (i < xs.length - 2 && v.x > xs[i + 1]) i++;
@@ -1440,6 +1457,16 @@
       a.hoopTopWidth = yMax - yMin;
       a.centerY = (yMin + yMax) / 2;
       a.hoopHeight = zMax + mesh.position.z - a.z0;
+      // Its front face low and high (below the bend into its top) -- a
+      // leaning hoop's foremost point is at one end only.
+      const frontAt = (z0, z1) => {
+        let f = -Infinity;
+        for (let i = 0; i < pos.length; i += 3) { const z = pos[i + 2] + mesh.position.z; if (z >= z0 && z < z1) f = Math.max(f, pos[i] * dir); }
+        return isFinite(f) ? f * dir : null;
+      };
+      const zTop = zMax + mesh.position.z;
+      a.hoopFrontLo = { z: a.z0 + 5, x: frontAt(a.z0, a.z0 + 10) };
+      a.hoopFrontHi = { z: zTop - 20, x: frontAt(zTop - 25, zTop - 15) };
       // The hoop's centerline, as the mean of its vertices in 2-degree
       // sectors around a point near its middle (0 = straight up, negative
       // = the lower-Y side) -- inner and outer surface average out to the
@@ -1557,6 +1584,8 @@
         return n ? sx / n : null;
       };
       const footX = sliceX(zMin, zMin + 10);
+      let fLo = Infinity, fHi = -Infinity; // the tube's radius, across it at the foot
+      for (let i = 0; i < pos.length; i += 3) { const z = pos[i + 2] + dz; if (z >= zMin + 2 && z < zMin + 10) { fLo = Math.min(fLo, pos[i]); fHi = Math.max(fHi, pos[i]); } }
       let bendZ = null;
       for (let z = zMin + 10; z < zMin + 200; z += 2) {
         const x = sliceX(z, z + 2);
@@ -1570,47 +1599,142 @@
       for (let i = 2; i < pos.length; i += 3) zMax = Math.max(zMax, pos[i] + dz);
       const zLo = bendZ + 0.2 * (zMax - bendZ), zHi = bendZ + 0.6 * (zMax - bendZ);
       const xLo = sliceX(zLo, zLo + 4), xHi = sliceX(zHi, zHi + 4);
-      const upper = xLo != null && xHi != null && zHi - zLo > 10 ? { topZ: zMax, upLoZ: zLo, upLoX: xLo, upTan: ((xLo - xHi) * dir) / (zHi - zLo) } : null;
-      return Object.assign({ footX, footZ: zMin, bendZ, bendX: sliceX(bendZ - 6, bendZ - 2) }, upper);
+      if (xLo == null || xHi == null || zHi - zLo < 10) return { footX, footZ: zMin, footR: fHi > fLo ? (fHi - fLo) / 2 : 2, bendZ, bendX: sliceX(bendZ - 6, bendZ - 2) };
+      const upTan = ((xLo - xHi) * dir) / (zHi - zLo);
+      // The fixed point: the top of the straight part, where the leg leaves
+      // that line to curve into the roof.
+      // (Up the line from the slope's upper reading until a slice's center
+      // strays off it by more than a centimeter or so.)
+      let pz = zHi;
+      for (let z = zHi + 2; z < zMax - 4; z += 2) {
+        const x = sliceX(z, z + 4);
+        if (x == null || Math.abs((x - xHi) * dir + upTan * (z - zHi)) > 1.5) break;
+        pz = z;
+      }
+      const upper = { upHiZ: pz + 2, upHiX: xHi - dir * upTan * (pz + 2 - zHi), upTan };
+      return Object.assign({ footX, footZ: zMin, footR: fHi > fLo ? (fHi - fLo) / 2 : 2, bendZ, bendX: sliceX(bendZ - 6, bendZ - 2) }, upper);
     }).filter(Boolean);
     if (legs.length) {
       const avg = (k) => legs.reduce((sum, e) => sum + e[k], 0) / legs.length;
       a.legFootZ = avg("footZ");
       a.legBendZ = avg("bendZ");
+      a.legRadius = avg("footR");
       a.legAhead = Math.max(1, (avg("footX") - a.bandFront) * dir); // how far ahead of the hoop the front legs stand
       // As modeled: how far the bend sits behind the foot, over the leg's height.
       a.modeledFrontTan = ((avg("footX") - avg("bendX")) * dir) / Math.max(1, a.legBendZ - a.legFootZ);
       if (legs.every((e) => e.upTan != null)) {
-        a.legTopZ = avg("topZ");
         a.modeledUpperTan = avg("upTan");
-        a.upLoZ = avg("upLoZ");
-        a.upLoAhead = (avg("upLoX") - a.bandFront) * dir;
+        a.upHiZ = avg("upHiZ");
+        a.upHiAhead = (avg("upHiX") - a.bandFront) * dir;
       }
+    }
+    // Where the door bars cross (253-9's X), ahead of the hoop: the middle
+    // of their run along the car -- the furthest back the windscreen
+    // pillar's top can go. (Without them: halfway from the legs to the hoop.)
+    {
+      const mids = Object.keys(meshes).filter((f) => /^(Left|Right) door bar [12]-  253-9\.stl$/.test(f)).map((f) => {
+        const b = box(f);
+        return b ? (b.midX - a.bandFront) * dir : null;
+      }).filter((m) => m != null);
+      a.doorXAhead = mids.length ? mids.reduce((s, m) => s + m, 0) / mids.length : a.legAhead != null ? a.legAhead / 2 : null;
     }
     return a;
   }
-  // 1 at (and ahead of) the front legs, 0 at the main hoop's front face,
-  // times the height below the bend -- so a point's forward shift is
-  // (tan(new) - tan(modeled)) x this.
-  function frontLegWeight(a, x, z) {
-    if (a.legBendZ == null || z >= a.legBendZ) return 0;
-    const ahead = (x - a.bandFront) * a.dir;
-    if (ahead <= 0) return 0;
-    return Math.min(1, ahead / a.legAhead) * (a.legBendZ - z);
+  // The front laterals in three parts: the leg, upright from the foot to the
+  // bend; the windscreen pillar, from the bend up to the roof corner (with
+  // the transverse member); and the roof run back to the main hoop. Both
+  // angles pivot about the bend, which stays put: the lower one swings the
+  // foot (frontK: tan(new) - tan(modeled)), the upper one the pillar
+  // (upperK), whose top slides along the roof at the same height -- the
+  // pillar gets longer or shorter, the roof run shorter or longer behind it,
+  // the leg and the roof run themselves unchanged (up to the door bars' X;
+  // past it the roof comes down instead: frontUpperPlan, roofDrop). Returns a point's fore/aft
+  // shift (ahead of the hoop positive), faded to 0 toward the main hoop
+  // against where the lateral stands at that height, so bars from the
+  // laterals to the hoop stretch rather than move.
+  function frontLegShift(a, frontK, upperK) {
+    const bz = a.legBendZ, fz = a.legFootZ, r = a.legRadius || 2.5;
+    const hZ = a.upHiZ != null ? a.upHiZ : null;
+    const s1 = -frontK, s2 = hZ != null ? -upperK : 0;
+    // (Rounded where the slope changes, as a tube is bent -- a parabola over
+    // a few tube widths either side -- not a sharp corner.)
+    const h1 = Math.max(0, Math.min(4 * r, 0.45 * (bz - fz), hZ != null ? 0.45 * (hZ - bz) : Infinity));
+    const h2 = hZ != null ? Math.max(0, Math.min(4 * r, 0.45 * (hZ - bz))) : 0;
+    const g = (d, h) => (h <= 0 ? Math.max(0, d) : d <= -h ? 0 : d >= h ? d : ((d + h) * (d + h)) / (4 * h));
+    const D = (z) => s1 * (z - bz) + (s2 - s1) * g(z - bz, h1) - (hZ != null ? s2 * g(z - hZ, h2) : 0);
+    // Where the lateral stands (ahead of the hoop) at a height, as modeled.
+    const tf0 = a.modeledFrontTan, tu0 = a.modeledUpperTan || 0;
+    const bA = a.legAhead - tf0 * (bz - fz);
+    const M = (z) => (z < bz ? bA - tf0 * (z - bz) : bA - tu0 * (Math.min(z, hZ != null ? hZ : z) - bz));
+    // (Ahead of the main hoop's front face at that height -- a leaning hoop's
+    // isn't at the same place top and bottom.)
+    return (x, z) => {
+      const off = hoopFrontOffset(a, z);
+      const ahead = (x - a.bandFront) * a.dir - off;
+      if (ahead <= 0) return 0;
+      return D(z) * Math.min(1, ahead / Math.max(1, M(z) - off - r));
+    };
   }
-  // The upper part's angle (frontUpperDeg): the top of the front legs stays
-  // where it is (at the roof) and the bend moves fore/aft, carrying the lower
-  // part with it -- so a point's forward shift is (tan(new) - tan(modeled))
-  // x its height below the top (down to the bend; the same below it). Faded
-  // to 0 toward the main hoop, against where the leg itself stands at that
-  // height, so bars from the front legs to the hoop stretch rather than move.
-  function frontUpperWeight(a, x, z) {
-    if (a.legTopZ == null || z >= a.legTopZ) return 0;
-    const ahead = (x - a.bandFront) * a.dir;
-    if (ahead <= 0) return 0;
-    const legAheadHere = z <= a.legBendZ ? a.legAhead
-      : Math.max(1, a.upLoAhead - (z - a.upLoZ) * a.modeledUpperTan);
-    return Math.min(1, ahead / legAheadHere) * (a.legTopZ - Math.max(z, a.legBendZ));
+  // How far the main hoop's front face at a height sits ahead of its
+  // foremost point (0 or negative).
+  function hoopFrontOffset(a, z) {
+    const lo = a.hoopFrontLo, hi = a.hoopFrontHi;
+    if (!lo || !hi || lo.x == null || hi.x == null || hi.z - lo.z < 1) return 0;
+    const t = Math.max(0, Math.min(1, (z - lo.z) / (hi.z - lo.z)));
+    return (lo.x + (hi.x - lo.x) * t - a.bandFront) * a.dir;
+  }
+  // The upper angle (degrees) as the pillar takes it: its top can't go back
+  // past the door bars' X (a.doorXAhead) -- a pillar laid back further only
+  // gets there lower, so the roof (and the main hoop's top, the backstays'
+  // tops, everything up there) comes down to it: a low-roofed car. Returns
+  // { upperK (as frontLegShift takes it, before the roof comes down), s (the
+  // share of the bend-to-roof height left: 1 = the roof where modeled) }.
+  function frontUpperPlan(a, deg) {
+    if (deg == null || a.modeledUpperTan == null || a.upHiZ == null) return { upperK: 0, s: 1 };
+    const tu = Math.tan((deg * Math.PI) / 180);
+    const rise = a.upHiZ - a.legBendZ;
+    const bendAhead = a.legAhead - a.modeledFrontTan * (a.legBendZ - a.legFootZ);
+    const runMax = Math.max(1, bendAhead - (a.doorXAhead != null ? a.doorXAhead : bendAhead / 2));
+    const s = tu * rise > runMax ? Math.max(0.25, runMax / (tu * rise)) : 1;
+    return { upperK: tu * s - a.modeledUpperTan, s };
+  }
+  // The roof coming down (frontUpperPlan's s < 1): a point's vertical move at
+  // a height -- none up to the front legs' bend, the bend-to-roof height
+  // squeezed to s of itself, everything above it down by the height lost
+  // (rounded at both ends, as frontLegShift's bends are).
+  function roofDrop(a, s) {
+    const bz = a.legBendZ, hZ = a.upHiZ, r = a.legRadius || 2.5;
+    const h1 = Math.max(0, Math.min(4 * r, 0.45 * (bz - a.legFootZ), 0.45 * (hZ - bz)));
+    const h2 = Math.max(0, Math.min(4 * r, 0.45 * (hZ - bz)));
+    const g = (d, h) => (h <= 0 ? Math.max(0, d) : d <= -h ? 0 : d >= h ? d : ((d + h) * (d + h)) / (4 * h));
+    return (z) => -(1 - s) * (g(z - bz, h1) - g(z - hZ, h2));
+  }
+  // A tube remapped so it stays round where the side-plane move `map`
+  // ((x, z) of a world point -> its [dx, dz]) tilts or squeezes it: each
+  // vertex goes with the nearest point of its centerline `line` (world
+  // points), its offset from that point turned (in the side plane) as the
+  // centerline turns there. Returns the vertex's [dx, dz].
+  function tubeFollow(line, map, v) {
+    let best = null;
+    for (let i = 1; i < line.length; i++) {
+      const p0 = line[i - 1], p1 = line[i];
+      const ex = p1.x - p0.x, ey = p1.y - p0.y, ez = p1.z - p0.z;
+      const L2 = ex * ex + ey * ey + ez * ez;
+      if (L2 < 1e-9) continue;
+      const t = Math.max(0, Math.min(1, ((v.x - p0.x) * ex + (v.y - p0.y) * ey + (v.z - p0.z) * ez) / L2));
+      const px = p0.x + ex * t, py = p0.y + ey * t, pz = p0.z + ez * t;
+      const d2 = (v.x - px) ** 2 + (v.y - py) ** 2 + (v.z - pz) ** 2;
+      if (!best || d2 < best.d2) best = { d2, px, py, pz, ex, ez, L: Math.sqrt(L2) };
+    }
+    if (!best) return map(v.x, v.z);
+    const { px, pz, ex, ez, L } = best;
+    const e = 1, ux = ex / L, uz = ez / L;
+    const [d0x, d0z] = map(px, pz);
+    // (the centerline's direction there, before and after)
+    const [fx, fz] = map(px + ux * e, pz + uz * e), [bx, bz] = map(px - ux * e, pz - uz * e);
+    const th = Math.atan2(uz + (fz - bz) / (2 * e), ux + (fx - bx) / (2 * e)) - Math.atan2(uz, ux);
+    const ox = v.x - px, oz = v.z - pz, c = Math.cos(th), s = Math.sin(th);
+    return [px + d0x + ox * c - oz * s - v.x, pz + d0z + ox * s + oz * c - v.z];
   }
   // How far (rearward, world units) the backstay feet must move so the
   // backstays make backstayDeg from vertical, given the main hoop lean k
@@ -1727,16 +1851,20 @@
     const sideOf = (q) => Math.max(-1, Math.min(1, ((q.y - a.centerY) / Math.max(1, a.hoopTopWidth / 2)) * a.leftSignY));
     const shift = backstayFootShift(a, k);
     const frontK = frontDeg == null || a.modeledFrontTan == null ? 0 : Math.tan((frontDeg * Math.PI) / 180) - a.modeledFrontTan;
-    const upperK = frontUpperDeg == null || a.modeledUpperTan == null ? 0 : Math.tan((frontUpperDeg * Math.PI) / 180) - a.modeledUpperTan;
+    const plan = frontUpperPlan(a, frontUpperDeg);
+    const upperK = plan.upperK;
+    // (the roof come down: a pillar laid back to the door bars' X -- see frontUpperPlan)
+    const zDrop = plan.s < 1 ? roofDrop(a, plan.s) : null;
+    // Both pivot about the bend (see frontLegShift).
+    const legField = (frontK || upperK) && a.legBendZ != null ? frontLegShift(a, frontK, upperK) : null;
     const v = new THREE.Vector3();
     const inv = new THREE.Matrix4();
     // The angle fields' fore/aft shift at an undeformed world point, and
     // that point deformed (a copy).
     const fieldDx = (q) => a.dir * (k + (kt ? kt * sideOf(q) : 0)) * (q.z - a.z0) * leanWeight(a, q.x)
       + (shift ? -a.dir * shift * backstayWeight(a, q.x, q.z) : 0)
-      + (frontK ? a.dir * frontK * frontLegWeight(a, q.x, q.z) : 0)
-      + (upperK ? a.dir * upperK * frontUpperWeight(a, q.x, q.z) : 0);
-    const deform = (q) => { const c = q.clone(); c.x += fieldDx(q); return c; };
+      + (legField ? a.dir * legField(q.x, q.z) : 0);
+    const deform = (q) => { const c = q.clone(); c.x += fieldDx(q); if (zDrop) c.z += zDrop(q.z); return c; };
     // Backstays whose top is drawn pulled inward (off their junction), and
     // how far each one has moved at a given point along it -- bars welded
     // along a backstay (FOLLOWS_BACKSTAY) carry their ends with it.
@@ -1763,8 +1891,8 @@
       const follows = hostMoves.length && FOLLOWS_BACKSTAY.test(file);
       const bend = doorBends[file];
       const bendKnot = bend ? bendKnots(bend.from || file, bend.bends) : null;
-      const remapX = bend && bendKnot ? bendRemap(bend, bendKnot) : null;
-      const key = k === 0 && kt === 0 && shift === 0 && frontK === 0 && upperK === 0 && !offs.length && !follows && !remapX ? "0" : k.toFixed(6) + "|" + kt.toFixed(6) + "|" + shift.toFixed(3) + "|" + frontK.toFixed(6) + "|" + upperK.toFixed(6) + "|" + JSON.stringify(offs) + "|" + (follows ? hostKey : "") + "|" + (remapX ? JSON.stringify(bend) : "") + "|" + mesh.matrix.elements.map((e) => e.toFixed(3)).join(",");
+      const remapX = bend && bendKnot ? bendRemap(bend, bendKnot, a.centerY) : null;
+      const key = k === 0 && kt === 0 && shift === 0 && frontK === 0 && upperK === 0 && !zDrop && !offs.length && !follows && !remapX ? "0" : k.toFixed(6) + "|" + kt.toFixed(6) + "|" + shift.toFixed(3) + "|" + frontK.toFixed(6) + "|" + upperK.toFixed(6) + "|" + plan.s.toFixed(4) + "|" + JSON.stringify(offs) + "|" + (follows ? hostKey : "") + "|" + (remapX ? JSON.stringify(bend) : "") + "|" + mesh.matrix.elements.map((e) => e.toFixed(3)).join(",");
       if ((mesh.userData.leanKey || "0") === key) return;
       mesh.userData.leanKey = key;
       const geometry = mesh.geometry;
@@ -1842,10 +1970,49 @@
           const sHi = nh && !slides("top") ? hostShiftAt(hi.multiplyScalar(1 / nh)) : 0;
           if (sLo || sHi) follow = { comp, lo: aLo, span: Math.max(1, aHi - aLo), sLo, sHi };
         }
+        // A straight bar running up a front leg (253-15, from its foot to the
+        // roof corner, or a 2-bar build's halves): its ends move with the leg
+        // and it stays straight between them, rather than taking the leg's bend.
+        let legStraight = null;
+        if ((legField || zDrop) && /^253-15 (Left|Right|left upper|left lower|right upper|right lower)\.stl$/.test(file)) {
+          let zLo = Infinity, zHi = -Infinity;
+          for (let i = 0; i < base.length; i += 3) { v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix); zLo = Math.min(zLo, v.z); zHi = Math.max(zHi, v.z); }
+          const lo = new THREE.Vector3(), hi = new THREE.Vector3();
+          let nl = 0, nh = 0;
+          for (let i = 0; i < base.length; i += 3) {
+            v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix);
+            if (v.z < zLo + 2) { lo.add(v); nl++; }
+            if (v.z > zHi - 2) { hi.add(v); nh++; }
+          }
+          if (nl && nh && zHi - zLo > 5) {
+            lo.multiplyScalar(1 / nl); hi.multiplyScalar(1 / nh);
+            // (as a two-point centerline whose ends shift as the leg does there)
+            const dLo = legField ? a.dir * legField(lo.x, lo.z) : 0, dHi = legField ? a.dir * legField(hi.x, hi.z) : 0;
+            const zLoD = zDrop ? zDrop(lo.z) : 0, zHiD = zDrop ? zDrop(hi.z) : 0;
+            legStraight = { line: [lo, hi], map: (x, z) => { const t = Math.max(0, Math.min(1, (z - lo.z) / (hi.z - lo.z))); return [dLo + (dHi - dLo) * t, zLoD + (zHiD - zLoD) * t]; } };
+          }
+        }
+        // The lateral itself keeps its round section where the angles tilt it (or the roof comes down):
+        // it follows its own centerline (leg + pillar, then the roof run).
+        const lat = (legField || zDrop) && /^Front (left|right) lateral/.exec(file);
+        // (smoothed: each point the mean of it and its two neighbors either side)
+        const latRaw = lat && a.pillarCurves && a.pillarCurves[lat[1]]
+          ? a.pillarCurves[lat[1]].concat((a.roofCurves && a.roofCurves[lat[1]]) || []).map((c) => c.p) : null;
+        const latLine = latRaw && latRaw.map((p, i) => {
+          const near = latRaw.slice(Math.max(0, i - 2), i + 3);
+          return near.reduce((s, q) => s.add(q), new THREE.Vector3()).multiplyScalar(1 / near.length);
+        });
+        const latDx = (x, z) => (legField ? a.dir * legField(x, z) : 0);
+        const latMap = (x, z) => [latDx(x, z), zDrop ? zDrop(z) : 0];
         for (let i = 0; i < base.length; i += 3) {
           v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix);
           // Both weights are read off the undeformed point.
-          const dAngles = fieldDx(v);
+          let dAngles = fieldDx(v), dz = zDrop ? zDrop(v.z) : 0;
+          if (legStraight || latLine) {
+            const [fx, fz] = legStraight ? tubeFollow(legStraight.line, legStraight.map, v) : tubeFollow(latLine, latMap, v);
+            dAngles += fx - latDx(v.x, v.z);
+            dz = fz;
+          }
           if (remapX) remapX(v);
           if (follow) {
             const t = Math.max(0, Math.min(1, (follow.comp(v) - follow.lo) / follow.span));
@@ -1859,6 +2026,7 @@
             else if (slide) v.addScaledVector(slide, t);
           });
           v.x += dAngles;
+          v.z += dz;
           v.applyMatrix4(inv);
           out[i] = v.x; out[i + 1] = v.y; out[i + 2] = v.z;
         }

@@ -14108,6 +14108,12 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const v = getAnswer("door_9_2bar_dims__" + side + "_" + which + "__" + col).value;
     return v && v.value !== "" && v.value != null ? toMM({ val: v.value, unit: v.unit || "mm" }) : null;
   }
+  // A side's outward bend (degrees, from Part 4's "253-9 outward bend"), or null.
+  function door9OutDeg(side, stretch) {
+    const v = getAnswer("door_9_outward__" + side + "_" + stretch + "__angle").value;
+    const n = parseFloat(v && typeof v === "object" ? v.value : v);
+    return isFinite(n) && n > 0 ? Math.min(45, n) : null;
+  }
   function doorBendShifts() {
     const out = {};
     ["left", "right"].forEach((side) => {
@@ -14117,12 +14123,14 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const [upper, lower] = door9BentFiles(side);
       [["upper", upper], ["lower", lower]].forEach(([which, file]) => {
         const front = door9BendMM(side, which, "front"), rear = door9BendMM(side, which, "rear");
-        if (front == null && rear == null) return;
+        // (bent outward at the bends: the front stretch's angle, and with 2 bends the rear one's)
+        const outF = door9OutDeg(side, "front"), outR = bends === 2 ? door9OutDeg(side, "rear") : null;
+        if (front == null && rear == null && outF == null && outR == null) return;
         // As a share of W when it's entered (the model's car isn't this
         // one's size), else as entered (cm).
         const w = door9W(side);
-        out[file] = w ? { frontFrac: front == null ? null : front / w, rearFrac: rear == null ? null : rear / w, bends }
-          : { front: front == null ? null : front / 10, rear: rear == null ? null : rear / 10, bends };
+        out[file] = Object.assign(w ? { frontFrac: front == null ? null : front / w, rearFrac: rear == null ? null : rear / w, bends }
+          : { front: front == null ? null : front / 10, rear: rear == null ? null : rear / 10, bends }, { outFrontDeg: outF, outRearDeg: outR });
         if (which === "upper") {
           GUSSET_LOCATIONS.filter((l) => l.row === "door_bend_" + side).forEach((l) => { out[l.file] = Object.assign({ from: upper }, out[file]); });
         }
