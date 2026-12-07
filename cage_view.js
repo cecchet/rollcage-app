@@ -1467,6 +1467,23 @@
     if (/^253-15 gusset (left|right) /.test(file) || /^Door bar gusset (front|rear|upper|lower) (left|right)\./.test(file)) return (q) => profileAt(prof, q.x);
     return null;
   }
+  // A bar's two end centers (world, undeformed): the mean of its vertices
+  // within 2 units of its lowest / highest point. { lo, hi } (null each
+  // when there's no such mesh).
+  function barEnds(mesh) {
+    const base = mesh && mesh.userData.basePositions;
+    if (!base || !base.length) return { lo: null, hi: null };
+    if (mesh.matrixAutoUpdate) mesh.updateMatrix();
+    const v = new THREE.Vector3(), lo = new THREE.Vector3(), hi = new THREE.Vector3();
+    let zLo = Infinity, zHi = -Infinity, nl = 0, nh = 0;
+    for (let i = 0; i < base.length; i += 3) { v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix); zLo = Math.min(zLo, v.z); zHi = Math.max(zHi, v.z); }
+    for (let i = 0; i < base.length; i += 3) {
+      v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix);
+      if (v.z < zLo + 2) { lo.add(v); nl++; }
+      if (v.z > zHi - 2) { hi.add(v); nh++; }
+    }
+    return { lo: nl ? lo.multiplyScalar(1 / nl) : null, hi: nh ? hi.multiplyScalar(1 / nh) : null };
+  }
   function profileAt(pr, x) {
     const { xs, ys } = pr;
     if (x <= xs[0] || x >= xs[xs.length - 1]) return 0;
@@ -2067,25 +2084,24 @@
           if (sLo || sHi) follow = { comp, lo: aLo, span: Math.max(1, aHi - aLo), sLo, sHi };
         }
         // A straight bar running up a front leg (253-15, from its foot to the
-        // roof corner, or a 2-bar build's halves): its ends move with the leg
-        // and it stays straight between them, rather than taking the leg's bend.
+        // roof corner): its ends move with the leg and it stays straight
+        // between them, rather than taking the leg's bend. A 2-bar build is
+        // still one straight line, seen from the side, from the lower half's
+        // foot to the upper half's top: both halves, and the gussets where they
+        // meet the door bar, follow that line (the junction slides along the
+        // door bar).
         let legStraight = null;
-        if ((legField || zDrop) && /^253-15 (Left|Right|left upper|left lower|right upper|right lower)\.stl$/.test(file)) {
-          let zLo = Infinity, zHi = -Infinity;
-          for (let i = 0; i < base.length; i += 3) { v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix); zLo = Math.min(zLo, v.z); zHi = Math.max(zHi, v.z); }
-          const lo = new THREE.Vector3(), hi = new THREE.Vector3();
-          let nl = 0, nh = 0;
-          for (let i = 0; i < base.length; i += 3) {
-            v.set(base[i], base[i + 1], base[i + 2]).applyMatrix4(mesh.matrix);
-            if (v.z < zLo + 2) { lo.add(v); nl++; }
-            if (v.z > zHi - 2) { hi.add(v); nh++; }
-          }
-          if (nl && nh && zHi - zLo > 5) {
-            lo.multiplyScalar(1 / nl); hi.multiplyScalar(1 / nh);
+        const half = /^253-15 (left|right) (lower|upper)\.stl$/.exec(file) || /^253-15 gusset (left|right) /.exec(file);
+        if ((legField || zDrop) && (half || /^253-15 (Left|Right)\.stl$/.test(file))) {
+          const ends = half ? { lo: barEnds(meshes["253-15 " + half[1] + " lower.stl"]).lo, hi: barEnds(meshes["253-15 " + half[1] + " upper.stl"]).hi } : barEnds(mesh);
+          const lo = ends.lo, hi = ends.hi;
+          if (lo && hi && hi.z - lo.z > 5) {
             // (as a two-point centerline whose ends shift as the leg does there)
             const dLo = legField ? a.dir * legField(lo.x, lo.z) : 0, dHi = legField ? a.dir * legField(hi.x, hi.z) : 0;
             const zLoD = zDrop ? zDrop(lo.z) : 0, zHiD = zDrop ? zDrop(hi.z) : 0;
-            legStraight = { line: [lo, hi], map: (x, z) => { const t = Math.max(0, Math.min(1, (z - lo.z) / (hi.z - lo.z))); return [dLo + (dHi - dLo) * t, zLoD + (zHiD - zLoD) * t]; } };
+            // (a half kept round along its own axis -- the 2 turn, seen from above)
+            const plate = /^253-15 gusset /.test(file), own = half && !plate ? barEnds(mesh) : null;
+            legStraight = { plate, line: own ? [own.lo, own.hi] : [lo, hi], map: (x, z) => { const t = Math.max(0, Math.min(1, (z - lo.z) / (hi.z - lo.z))); return [dLo + (dHi - dLo) * t, zLoD + (zHiD - zLoD) * t]; } };
           }
         }
         // The lateral itself keeps its round section where the angles tilt it (or the roof comes down):
@@ -2105,7 +2121,7 @@
           // Both weights are read off the undeformed point.
           let dAngles = fieldDx(v), dz = zDrop ? zDrop(v.z) : 0;
           if (legStraight || latLine) {
-            const [fx, fz] = legStraight ? tubeFollow(legStraight.line, legStraight.map, v) : tubeFollow(latLine, latMap, v);
+            const [fx, fz] = legStraight ? (legStraight.plate ? legStraight.map(v.x, v.z) : tubeFollow(legStraight.line, legStraight.map, v)) : tubeFollow(latLine, latMap, v);
             dAngles += fx - latDx(v.x, v.z);
             dz = fz;
           }
@@ -3148,9 +3164,30 @@
     edge(grid[NU]);
     return new Float32Array(out);
   }
+  // 253-15's 2-bar build is one straight line seen from the side (it may
+  // only bend where that holds -- here it doesn't bend at all): the point
+  // where its halves meet the door bar (J), as modeled a little off the line
+  // from the lower half's foot (F) to the upper half's top (T), put back on
+  // it -- the same height and the same place across the car, along the car
+  // where the line passes (seen from above the halves still turn: allowed).
+  // The gussets there (P = J, u along their half) too.
+  function pieceOnLine(d) {
+    const x = d.F[0] + ((d.T[0] - d.F[0]) * (d.J[2] - d.F[2])) / (d.T[2] - d.F[2]);
+    return Object.assign({}, d, { J: [x, d.J[1], d.J[2]] });
+  }
+  function pieceGussetOnLine(file, g) {
+    const m = /^253-15 gusset (left|right) /.exec(file), all = m && GUSSET_DATA.pieces[m[1]];
+    const d = all && (Object.keys(all).find((k) => all[k].J.every((c, i) => Math.abs(c - g.P[i]) < 0.01)));
+    if (!d) return g;
+    // (u along its own half, from the junction: up to T or down to F)
+    const s = pieceOnLine(all[d]), J = gv(s.J);
+    const up = gv(s.T).sub(J).normalize(), down = gv(s.F).sub(J).normalize();
+    const u = gv(g.u).dot(up) >= gv(g.u).dot(down) ? up : down;
+    return Object.assign({}, g, { P: s.J, u: [u.x, u.y, u.z] });
+  }
   function generatedPositions(file, p) {
     const variant = p.variant || "x";
-    if (GUSSET_DATA.plates[file]) return platePositions(GUSSET_DATA.plates[file][variant] || GUSSET_DATA.plates[file].x, p.size, p.design);
+    if (GUSSET_DATA.plates[file]) return platePositions(pieceGussetOnLine(file, GUSSET_DATA.plates[file][variant] || GUSSET_DATA.plates[file].x), p.size, p.design);
     if (GUSSET_DATA.side[file]) return sidePositions(GUSSET_DATA.side[file][variant] || GUSSET_DATA.side[file].x, p.size, p.design);
     // A 253-31 taco: the corner triangle, as thick as the tubes (its faces
     // flush with theirs, like the other tacos).
@@ -3173,7 +3210,7 @@
     }
     const piece = file.match(/^253-15 (left|right) (lower|upper)\.stl$/);
     if (piece) {
-      const d = GUSSET_DATA.pieces[piece[1]][variant] || GUSSET_DATA.pieces[piece[1]].x;
+      const d = pieceOnLine(GUSSET_DATA.pieces[piece[1]][variant] || GUSSET_DATA.pieces[piece[1]].x);
       return piece[2] === "lower" ? tubePositions(gv(d.F), gv(d.J), d.r) : tubePositions(gv(d.J), gv(d.T), d.r);
     }
     const bend = file.match(/^Door bar gusset 253-9 (1 bend|2 bends) (straight|curved) (left|right)\.stl$/);

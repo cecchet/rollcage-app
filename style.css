@@ -1505,3 +1505,6 @@ img.gusset-loc-shot { cursor: zoom-in; }
 
 /* Part 9 while it's in review (only reviewers see it). */
 .load-test-review-note { margin: 0 0 10px; padding: 8px 10px; border: 1px solid #d97706; border-radius: 8px; background: rgba(217, 119, 6, 0.10); font-size: 0.9rem; }
+/* Export video (Part 9): a small video camera before its label. */
+.load-test-video { display: inline-flex; align-items: center; gap: 5px; }
+.load-test-video-icon { width: 1.15em; height: 1.15em; fill: currentColor; flex: none; }

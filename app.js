@@ -12094,6 +12094,62 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     ]);
   }
   // Both views drawn (again) with this factor (the slider while it moves).
+  // The test library's list to select from is what Part 9 shows.
+  function loadTestLibraryShown() {
+    const lt = state.loadTest;
+    return !!lt && lt.mode === "all" && !loadTestAllBusy && (!loadTestAllFresh() || !!state.loadTestLibEdit);
+  }
+  // A test on the model and its result boxes: setting up one (Add a new test),
+  // or in the test library, one picked from results run for this cage.
+  function loadTestShowsOne() {
+    const lt = state.loadTest;
+    return !lt || lt.mode !== "all" || (!loadTestAllBusy && !state.loadTestLibEdit && !!state.loadTestAllFocus && loadTestAllFresh());
+  }
+  // Selecting the tests: the one under the pointer (or just ticked, on a touch
+  // screen) shown on the model -- its plate where it pushes and which way, as
+  // Add a new test shows it: nothing solved (stress.js's preview), each kept
+  // for the cage as it is. { spec, name } or null.
+  let loadTestHover = null, loadTestHoverTimer = 0;
+  const loadTestHoverCache = new Map();
+  function loadTestHoverSet(t) {
+    clearTimeout(loadTestHoverTimer);
+    // (a moment's pause: sweeping the pointer down the list draws only where it stops)
+    loadTestHoverTimer = setTimeout(() => {
+      loadTestHover = t ? { spec: t.spec, name: t.where + " -- " + t.load + (t.label ? ", " + t.label : "") } : null;
+      if (loadTestHover) loadTestPreviewHover();
+      else { loadTestClearView(); syncLoadTestViewer(true, ""); }
+    }, t ? 120 : 200);
+  }
+  function loadTestPreviewHover() {
+    const h = loadTestHover;
+    if (!h || !window.CageView || state.activeTab !== LOAD_TEST_PHASE) return;
+    const geo = window.CageView.stressGeometry();
+    if (!geo) return;
+    const assumed = {}, baseSections = {};
+    geo.tubes.forEach((p) => { baseSections[p.file] = loadTestSection(p.file, assumed); });
+    const sections = loadTestApplyOverrides(baseSections, "current");
+    const pillarGusset = { left: geo.gussets.includes("A-pillar gusset left.stl"), right: geo.gussets.includes("A-pillar gusset right.stl") };
+    const weightKg = loadTestWeightKg() || 1200;
+    const key = [loadTestKey(h.spec), weightKg, loadTestGeoKey(geo), JSON.stringify(sections), JSON.stringify(geo.gussets)].join("|");
+    let out = loadTestHoverCache.get(key);
+    if (!out) {
+      out = window.CageStress.compute({ tubes: geo.tubes, feet: geo.feet, sections, spec: h.spec,
+        opts: { weightKg, pillarGusset, gussets: geo.gussetBoxes || [], preview: true } });
+      if (loadTestHoverCache.size > 80) loadTestHoverCache.clear();
+      loadTestHoverCache.set(key, out);
+    }
+    const r = out.result || {};
+    window.CageView.showStress({ curves: out.curves || [], frames: null, stamp: r.stamp || null, fixed: r.fixed || [], marks: [], scale: 1,
+      limit: r.stamp ? r.limit : 0, fia: r.fia, fileColors: loadTestFileColors({ sections }), gussets: geo.gussetMeshes || [],
+      gussetOffsets: r.gussetOffsets, gussetTris: r.gussetTris });
+    loadTestShown = true;
+    syncLoadTestViewer(true, r.stamp ? h.name + ": where it pushes." : h.name + ": " + (r.error || "not on this cage."));
+  }
+  // No test on the model: the cage as it is, and no kept cage's view.
+  function loadTestClearView() {
+    if (loadTestShown) { window.CageView.showStress(null); applyCageModel(); loadTestShown = false; }
+    if (window.CageView.showCompare) window.CageView.showCompare(null, null);
+  }
   function loadTestDraw(scaleSetting) {
     const lt = state.loadTest;
     const r = loadTestRun && loadTestRun.result;
@@ -12283,11 +12339,16 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const keptKey = loadTestKept ? [loadTestKey(spec), weightKg, loadTestKeptStamp()].join("|") : null;
       const shown = () => {
         const r = loadTestRun.result;
-        loadTestDraw();
-        // (An error leaves the plain model: applyState again.)
-        if (r.error && loadTestShown) { window.CageView.showStress(null); applyCageModel(); }
-        loadTestShown = !r.error;
-        if (landing && window.CageView.stressControl) window.CageView.stressControl("seek", 1);
+        // (The test library with no test picked from its results -- or running
+        // them: no test on the model, only the cage, "Computing…" while they run.)
+        if (!loadTestShowsOne()) { if (loadTestHover && loadTestLibraryShown()) loadTestPreviewHover(); else { loadTestHover = null; loadTestClearView(); } }
+        else {
+          loadTestDraw();
+          // (An error leaves the plain model: applyState again.)
+          if (r.error && loadTestShown) { window.CageView.showStress(null); applyCageModel(); }
+          loadTestShown = !r.error;
+          if (landing && window.CageView.stressControl) window.CageView.stressControl("seek", 1);
+        }
         fillLoadTestResults();
         // (The library's results shown, for a cage they weren't run on -- a new
         // one loaded, or its design changed: the selected tests run again, for
@@ -12596,6 +12657,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const tests = loadTestReportTests(cage);
     if (!tests.length) return;
     state.loadTestLibEdit = false;
+    // (the test shown before: off the model while they run, and none picked once they're done)
+    state.loadTestAllFocus = false;
+    clearTimeout(loadTestHoverTimer);
+    loadTestHover = null;
     loadTestNumber(tests, 1);
     // (Stop: runner.cancel() -- the test running stopped, none run after it, and
     // the results before kept as they were.)
@@ -12655,6 +12720,20 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const cur = loadTestSpecBase(state.loadTest);
     const t = loadTestLibraryTests(loadTestRun && loadTestRun.cage).find((x) => sameLoadTest(cur, x.spec));
     return t ? t.where + " -- " + t.load + (t.label ? ", " + t.label : "") : (state.loadTest.customName || "Load test");
+  }
+  // A small video camera, in the button's own color (Export video).
+  function loadTestVideoIcon() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "load-test-video-icon");
+    [["rect", { x: "2", y: "6", width: "13", height: "12", rx: "2" }], ["path", { d: "M15 10.5 21 7v10l-6-3.5z" }]].forEach(([tag, attrs]) => {
+      const n = document.createElementNS(ns, tag);
+      Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v));
+      svg.appendChild(n);
+    });
+    return svg;
   }
   async function recordLoadTestVideo() {
     const CV = window.CageView;
@@ -12810,8 +12889,11 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
           ontoggle: (e) => { state.loadTestLibOpen[g.where] = e.target.open; } }, [
           el("summary", {}, [groupBox, " ", el("strong", {}, [g.num + ". " + g.where]), " ", el("span", { class: "load-test-muted" }, [on + " of " + g.tests.length + " selected"])]),
           !g.tests.length ? el("p", { class: "load-test-muted load-test-library-empty" }, ["None yet: Add a new test, set it up and save it."]) : null,
-          ...g.tests.map((t) => el("label", { class: "load-test-library-item" }, [
-            el("input", { type: "checkbox", checked: loadTestIsSelected(t.id), onchange: (e) => pick([t.id], e.target.checked) }),
+          ...g.tests.map((t) => el("label", { class: "load-test-library-item",
+            // (pointed at: where it pushes, on the model)
+            onmouseenter: () => loadTestHoverSet(t), onmouseleave: () => loadTestHoverSet(null) }, [
+            el("input", { type: "checkbox", checked: loadTestIsSelected(t.id),
+              onchange: (e) => { if (e.target.checked) { clearTimeout(loadTestHoverTimer); loadTestHover = { spec: t.spec, name: t.where + " -- " + t.load + (t.label ? ", " + t.label : "") }; } pick([t.id], e.target.checked); } }),
             el("span", { class: "load-test-all-num" }, [t.num]),
             el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : "")]),
             t.custom ? el("span", { class: "load-test-library-actions" }, [
@@ -13305,6 +13387,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const modeBtn = (id, label) => el("button", { class: "btn small" + ((id === "all") === all ? "" : " secondary"), disabled: !!loadTestAllBusy,
       onclick: () => {
         // (The library: its tests at their reference load -- the one shown too.)
+        // (Pressed while already in it, its results or one of them shown: back to
+        // selecting the tests, as "Change the selected tests".)
+        if (id === "all" && all && loadTestAll && !state.loadTestLibEdit) { state.loadTestLibEdit = true; state.loadTestAllFocus = false; }
         if (id === "all") Object.assign(lt, { mode: "all", forceRatio: 1, toFailure: false });
         // (a new test: set up as a custom one -- its Where offers the others too)
         else Object.assign(lt, { mode: "one", group: "custom" });
@@ -13423,7 +13508,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         el("option", { value: String(x), selected: x === loadTestSpeed }, [x + "×"]))),
       stepLabel,
       el("button", { class: "btn small secondary load-test-video", title: loadTestRecording ? "Stop recording and save the video" : "Save this test's push, from the start, as a video file (the view as you've turned it" + (loadTestKept ? ", both cages" : "") + ")",
-        onclick: () => recordLoadTestVideo() }, [loadTestRecording ? "⏺ Recording… stop" : "Export video"]),
+        onclick: () => recordLoadTestVideo() }, loadTestRecording ? ["⏺ Recording… stop"] : [loadTestVideoIcon(), "Export video"]),
     ])]);
     let lastS = null, lastR = null;
     ctl("listen", (st) => {
@@ -13477,9 +13562,14 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const box = document.getElementById("loadTestResults");
     if (!box) return;
     // (Running them all, or none run yet: no old result standing below the list.)
-    if (state.loadTest && state.loadTest.mode === "all" && (loadTestAllBusy || !loadTestAllFresh() || state.loadTestLibEdit)) {
+    // (Nor before a test is picked from the results: the model shows none.)
+    if (!loadTestShowsOne()) {
       box.innerHTML = "";
-      syncLoadTestViewer(true, loadTestAllBusy ? "Running all simulations…" : "");
+      const text = loadTestAllBusy ? "Computing…" : loadTestAllFresh() && !state.loadTestLibEdit ? "Click a test in the list to see it here." : "";
+      // (selecting them: the one pointed at keeps its words on the model)
+      if (!(loadTestHover && loadTestLibraryShown())) syncLoadTestViewer(true, text);
+      const info = document.getElementById("loadTestKeptInfo");
+      if (info) info.textContent = text;
       return;
     }
     const lt = state.loadTest;
