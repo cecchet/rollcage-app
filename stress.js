@@ -491,10 +491,14 @@
     // for a while before it ends: it ends where it first meets it, or the
     // overlap would be 2 parallel tubes where there's one. (A square T-joint
     // only overlaps about the 2 radii: left as is.)
+    const onFoot = (p, pad) => feet.some((f) => p[0] >= f.min[0] - pad && p[0] <= f.max[0] + pad && p[1] >= f.min[1] - pad && p[1] <= f.max[1] + pad && p[2] >= f.min[2] - pad && p[2] <= f.max[2] + pad);
     bars.forEach((A) => {
       [0, 1].forEach((side) => {
         const pts = side ? A.pts.slice().reverse() : A.pts.slice();
         if (pts.length < 2) return;
+        // (Not an end on a mounting foot: it's welded to the plate -- a door
+        // bar or rear diagonal landing by the backstay's foot, alongside it.)
+        if (onFoot(pts[0], 30)) return;
         const dense = resample(pts, 10);
         let best = null;
         // (Not into a tube in line with it -- the other piece of the same
@@ -516,6 +520,9 @@
           const c0 = closestOnBar(B, dense[0]);
           if (Math.abs(dot(endDir, norm(sub(B.pts[c0.seg + 1], B.pts[c0.seg])))) > 0.97) return;
           if (Math.min(dist(dense[0], B.pts[0]), dist(dense[0], B.pts[B.pts.length - 1])) < A.r + B.r + 15) return;
+          // (Nor by a leg's foot: 253-15's lower bar starts there with the door
+          // bars and the sill, alongside the leg -- cut, it'd land up on the door bar.)
+          if ([B.pts[0], B.pts[B.pts.length - 1]].some((E) => onFoot(E, 30) && dist(dense[0], E) < 150)) return;
           let k = 0;
           for (; k < dense.length - 1; k++) if (closestOnBar(B, dense[k]).d > A.r + B.r) break;
           const run = k * 10;
@@ -536,7 +543,6 @@
         A.pts = side ? kept.reverse() : kept;
       });
     });
-    const onFoot = (p, pad) => feet.some((f) => p[0] >= f.min[0] - pad && p[0] <= f.max[0] + pad && p[1] >= f.min[1] - pad && p[1] <= f.max[1] + pad && p[2] >= f.min[2] - pad && p[2] <= f.max[2] + pad);
     // Ends welded to other tubes. A tube passing through (not ending there)
     // takes the weld: the end moves onto its axis, and every other
     // through-tube that close gets the same point. Only ends meeting with
@@ -567,7 +573,12 @@
         // Only parallel -- a reinforcement's foot along a pillar's leg -- is a weld.)
         const inLine = (x) => Math.abs(dot(dA, norm(sub(x.B.pts[x.c.seg + 1], x.B.pts[x.c.seg])))) > 0.9 &&
           Math.min(dist(P, x.B.pts[0]), dist(P, x.B.pts[x.B.pts.length - 1])) < 2 * (A.r + x.B.r) + GAP;
-        let through = near.filter((x) => !isEnd(x.B, x.c)).sort((x, y) => x.c.d - y.c.d);
+        // (Nor one whose own end is right there -- an X's door bar starting by
+        // the leg's foot alongside the sill bar: it ends there too, it doesn't
+        // pass through. Taken as passing, the leg would be bent onto it.)
+        // (Not a leg's end down on its foot: welded to the plate, a leg still passes the bars landing just above.)
+        const endsHere = (x) => isEnd(x.B, x.c) || [x.B.pts[0], x.B.pts[x.B.pts.length - 1]].some((E) => dist(x.c.q, E) < A.r + x.B.r + GAP && !onFoot(E, 30));
+        let through = near.filter((x) => !endsHere(x)).sort((x, y) => x.c.d - y.c.d);
         if (through.some((x) => !inLine(x))) through = through.filter((x) => !inLine(x));
         if (through.length > 1 && through.filter((x) => !inLine(x)).length > 1) {
           // Landing where several tubes pass (the foot of a pillar, with its
@@ -617,7 +628,8 @@
           A.pts[ei] = J;
           through.slice(1).forEach((x) => { if (!inLine(x) && closestOnBar(x.B, J).d <= A.r + x.B.r + GAP) insertPoint(x.B, J, true); });
         } else {
-          const ends = near.map((x) => ({ B: x.B, bi: x.c.seg === 0 && x.c.t < 1e-6 ? 0 : x.B.pts.length - 1 }));
+          // (each tube's end nearest this one)
+          const ends = near.map((x) => ({ B: x.B, bi: dist(P, x.B.pts[0]) <= dist(P, x.B.pts[x.B.pts.length - 1]) ? 0 : x.B.pts.length - 1 }));
           const J = mul(ends.reduce((s, x) => add(s, x.B.pts[x.bi]), P.slice()), 1 / (ends.length + 1));
           A.pts[ei] = J;
           ends.forEach((x) => { x.B.pts[x.bi] = J; });
@@ -1134,7 +1146,7 @@
   // points to where the gusset sits), its legs about the gusset's own size --
   // drawn in place of the model's plate, which sits on the model's tubes, not
   // these (straightened, symmetrical, snapped). { file: [J, A, B] } (mm).
-  // (The gussets to the car's own A- and B-pillars: none -- drawn as modeled.)
+  // (The gussets to the car's own A- and B-pillars, and 253-9's bend gusset: none -- drawn as modeled.)
   function gussetTriangles(frame, gussets) {
     const { nodes, elems, bars } = frame;
     const barsAt = new Map();
@@ -1142,6 +1154,8 @@
     const out = {};
     gussets.forEach((g) => {
       if (/^[AB]-pillar gusset/i.test(g.file || "")) return;
+      // (Nor 253-9's bend bars' gusset: a long plate between the 2 door bars, at no junction -- drawn as modeled.)
+      if (/^Door bar gusset 253-9/i.test(g.file || "")) return;
       const c = mul(add(g.min, g.max), 0.5);
       const half = len(sub(g.max, g.min)) / 2;
       let best = null, bd = Math.max(80, half * 1.5);
@@ -2153,14 +2167,15 @@
       dir = norm([0, s, -1]);
       plateOn(nodes[c], [1, 0, 0], norm(cross(dir, [1, 0, 0])), 225, 125);
     } else if (spec.kind === "wrc_frontal" || spec.kind === "wrc_rear") {
-      // The bodyshell crushed into the cage from the front (the front
-      // bulkhead) or from the rear: both front feet -- and where a 253-25 or
-      // the transverse dash bars reach the strut towers -- or both backstay
-      // feet, pushed together along the car, the other feet fixed.
+      // The bodyshell crushed into the cage from the front (the strut towers)
+      // or from the rear (both backstay feet), pushed together along the car,
+      // the other feet fixed.
       const front = spec.kind === "wrc_frontal";
       const rows = front ? ["front_left", "front_right"] : ["backstay_left", "backstay_right"];
-      let fn = rows.flatMap((r) => frame.footNodes[r] || []);
-      if (front) fn = fn.concat(frame.strutNodes || []);
+      // (From the front: at the strut towers, where a 253-25 or the transverse
+      // bars reach them -- the front feet fixed, like the others; with no bar
+      // to the towers, the front feet.)
+      let fn = front && (frame.strutNodes || []).length ? frame.strutNodes.slice() : rows.flatMap((r) => frame.footNodes[r] || []);
       fn = [...new Set(fn)];
       if (!fn.length) return { error: front ? "The cage as drawn has no front feet." : "The cage as drawn has no backstay feet." };
       dir = front ? [1, 0, 0] : [-1, 0, 0];
@@ -2171,7 +2186,8 @@
       bonded = true;
       const c = mean(fn.map((n) => nodes[n]));
       const ys = fn.map((n) => nodes[n][1]);
-      stamp = { center: sub(c, mul(dir, R + 20)), a: [0, 1, 0], b: [0, 0, 1], halfA: (Math.max(...ys) - Math.min(...ys)) / 2 + 100, halfB: 150 };
+      const zs = fn.map((n) => nodes[n][2]);
+      stamp = { center: sub(c, mul(dir, R + 20)), a: [0, 1, 0], b: [0, 0, 1], halfA: (Math.max(...ys) - Math.min(...ys)) / 2 + 100, halfB: Math.max(150, (Math.max(...zs) - Math.min(...zs)) / 2 + 100) };
     } else if (spec.kind === "strut") {
       // The tube ends on this side's strut tower: welded to it, all pushed together.
       const sn = (frame.strutNodes || []).filter(onSide);

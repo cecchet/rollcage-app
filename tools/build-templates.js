@@ -87,6 +87,11 @@ const TEMPLATES = [
       gusset_design__a_pillar_top_left__design: "taco",
       gusset_design__a_pillar_top_right__design: "taco",
       front_pillar_reinforcement_present: "both",
+      // (253-29 and the transverse X to the strut towers' 253-25)
+      dash_bar_present: "253-29-transverse-1",
+      tubing_bar_classification__transverse_x_continuous__spec: "secondary",
+      tubing_bar_classification__transverse_x_other__spec: "secondary",
+      ...Object.fromEntries(["left_door", "right_door", "left_strut", "right_strut", "crossing"].map((r) => ["transverse_bars_detail__" + r + "__weld", "yes"])),
       // (every gusset a taco -- the lateral-to-A-pillar gusset, single plate only, aside)
       gusset_design__roof_front__design: "taco",
       gusset_design__roof_rear__design: "taco",

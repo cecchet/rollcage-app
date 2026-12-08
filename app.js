@@ -9786,10 +9786,15 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // row; a present mounting-foot part instead reflects its own plate-size
   // entry (see footSizeColor); anything else not present is fully hidden
   // instead of shown in its normal structural color.
-  function applyTubingClassificationView(colors) {
+  // forLoadTest (Part 9): the load test takes the cage from what's drawn --
+  // its gussets stay (in the load test's own grey) and so does any other part
+  // shown that has no tubing row (in a neutral grey); the occupants go.
+  function applyTubingClassificationView(colors, forLoadTest) {
     const view = {};
     Object.keys(colors).forEach((file) => {
       if (colors[file] === "hidden") { view[file] = "hidden"; return; }
+      if (forLoadTest && (DRIVER_FILES.includes(file) || CODRIVER_FILES.includes(file))) { view[file] = "hidden"; return; }
+      if (forLoadTest && /gusset/i.test(file)) { view[file] = "#6f7b8b"; return; }
       const band = tubeRowSplitBand(file);
       if (band) {
         view[file] = { axis: band.axis, min: band.min, max: band.max, inside: specColor(band.insideRow), outside: specColor(band.outsideRow) };
@@ -9799,7 +9804,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       if (row) { view[file] = specColor(row); return; }
       const footRow = footRowForFile(file);
       if (footRow) { view[file] = footSizeColor(footRow); return; }
-      view[file] = "hidden";
+      view[file] = forLoadTest ? "#9aa4b8" : "hidden";
     });
     return view;
   }
@@ -10885,7 +10890,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     }
 
     CAGE_FILE_OWNER = owner;
-    if (state.activeTab === 2) return applyTubingClassificationView(colors);
+    // (Part 9 too: its tests are drawn in tube sizes -- the model in the same primary/secondary colors)
+    if (state.activeTab === 2 || state.activeTab === LOAD_TEST_PHASE) return applyTubingClassificationView(colors, state.activeTab === LOAD_TEST_PHASE);
     if (state.activeTab === WELDS_PHASE || state.activeTab === INSTALLATION_PHASE) return applyPart3View(colors);
     return colors;
   }
@@ -12469,7 +12475,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       case "wrc_side_main": return "3.5 × " + w + " daN pushed in on the " + side + " side by a 10\" (254 mm) pole, upright, at the main hoop's upright, from its foot to the roof rail. Modeled on the FIA's side impact at the main rollbar (a pole at 45 km/h) for the WRC27 cars.";
       case "wrc_roof_main": return "3.5 × " + w + " daN on the main hoop's top " + side + " corner, pushed down and in at 45° by a 450 × 250 mm plate (its long side along the car), as the roof lands in a rollover. Modeled on the FIA's roof impact at the main rollbar for the WRC27 cars.";
       case "wrc_roof_front": return "3.5 × " + w + " daN on the front hoop's top " + side + " corner, above the A-pillar in front of the crew, pushed down and in at 45° by a 450 × 250 mm plate (its long side along the car), as the roof lands in a rollover. Modeled on the FIA's roof impact at the lateral rollbar for the WRC27 cars.";
-      case "wrc_frontal": return "3.5 × " + w + " daN pushing both front feet -- and the strut towers, where a 253-25 or the transverse dash bars reach them -- toward the rear together, as the front bulkhead is pushed in; the main hoop and backstay feet fixed. Modeled on the FIA's frontal impact for the WRC27 cars.";
+      case "wrc_frontal": return "3.5 × " + w + " daN pushing the strut towers, where a 253-25 or the transverse bars reach them, toward the rear together, as the front of the car is crushed in -- with no bar to the towers, both front feet; every foot that isn't pushed fixed. Modeled on the FIA's frontal impact for the WRC27 cars.";
       case "wrc_rear": return "3.5 × " + w + " daN pushing both backstay feet toward the front together, as the rear of the car is pushed in; the front and main hoop feet fixed. Modeled on the FIA's rear impact for the WRC27 cars.";
       case "front_vertical": return "7.5 × " + w + " daN pushed straight down across the whole top of the front hoop by a rigid plate as wide as the hoop: the FIA's main rollbar test, on the front hoop.";
       case "front_corner": return "3.5 × " + w + " daN on the front hoop's top " + side + " corner, through a 450 × 250 mm plate tilted 5° forward and 25° outward: the FIA's front rollbar test.";
@@ -14375,7 +14381,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // entered angles and junction distances.
   function applyCageModel() {
     const colors = computeCageColors();
-    window.CageView.applyState(colors, (state.activeTab === WELDS_PHASE || state.activeTab === INSTALLATION_PHASE || state.pictureSelectMode || state.damageSelectMode || state.damageViewEventId) ? true : state.showGhostBars);
+    // (no ghost bars in Part 9: only the cage as tested)
+    window.CageView.applyState(colors, state.activeTab === LOAD_TEST_PHASE ? false : (state.activeTab === WELDS_PHASE || state.activeTab === INSTALLATION_PHASE || state.pictureSelectMode || state.damageSelectMode || state.damageViewEventId) ? true : state.showGhostBars);
     if (window.CageView.setGaps) window.CageView.setGaps(xHalfBarGaps(colors), 5, X_HALF_COLORS);
     if (window.CageView.setHoles) window.CageView.setHoles(tacoGussetFiles());
     // The drawn gussets' junctions and sizes, then the main hoop / backstays
