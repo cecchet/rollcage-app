@@ -12206,10 +12206,27 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     loadTestShown = true;
     syncLoadTestViewer(true, r.stamp ? h.name + ": where it pushes." : h.name + ": " + (r.error || "not on this cage."));
   }
-  // No test on the model: the cage as it is, and no kept cage's view.
+  // The kept cage as the load test takes it, nothing pushed: its view's spec
+  // (no test on the model yet, or none run on it) -- or null.
+  function loadTestKeptRestSpec() {
+    const cage = loadTestKeptCage();
+    if (!cage || !cage.geo || !window.CageStress || !loadTestCompareEl || !loadTestCompareEl.isConnected) return null;
+    const key = loadTestKeptStamp();
+    if (!loadTestKept.rest || loadTestKept.rest.key !== key) {
+      try {
+        const frame = window.CageStress.buildFrame(cage.geo.tubes, cage.geo.feet, (file) => cage.sections[file] || {});
+        if (!frame.elems.length) return null;
+        const curves = window.CageStress.elementCurves(frame, { u: frame.nodes.map(() => [0, 0, 0]) }, 4);
+        loadTestKept.rest = { key, curves, fixed: frame.fixed.map((n) => frame.nodes[n]) };
+      } catch (e) { return null; }
+    }
+    const rest = loadTestKept.rest;
+    return { curves: rest.curves, frames: null, fixed: rest.fixed, marks: [], scale: 1, fileColors: loadTestFileColors(cage), gussets: loadTestGussetMeshes(loadTestKept) };
+  }
+  // No test on the model: the cage as it is, and the kept cage as it is.
   function loadTestClearView() {
     if (loadTestShown) { window.CageView.showStress(null); applyCageModel(); loadTestShown = false; }
-    if (window.CageView.showCompare) window.CageView.showCompare(null, null);
+    if (window.CageView.showCompare) window.CageView.showCompare(loadTestCompareEl, loadTestKeptRestSpec());
   }
   function loadTestDraw(scaleSetting) {
     const lt = state.loadTest;
@@ -12220,7 +12237,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     }
     const kr = loadTestKeptRun && loadTestKeptRun.result;
     window.CageView.showCompare(loadTestCompareEl, loadTestKept && kr && !kr.error && loadTestCompareEl && loadTestCompareEl.isConnected
-      ? { curves: loadTestKeptRun.curves, frames: loadTestKeptRun.curves.frames, stamp: kr.stamp, fixed: kr.fixed, marks: kr.marks, scale: factor, limit: kr.limit, fia: kr.fia, fileColors: loadTestFileColors(loadTestKeptCage()), gussets: loadTestGussetMeshes(loadTestKept), gussetOffsets: kr.gussetOffsets, gussetTris: kr.gussetTris } : null);
+      ? { curves: loadTestKeptRun.curves, frames: loadTestKeptRun.curves.frames, stamp: kr.stamp, fixed: kr.fixed, marks: kr.marks, scale: factor, limit: kr.limit, fia: kr.fia, fileColors: loadTestFileColors(loadTestKeptCage()), gussets: loadTestGussetMeshes(loadTestKept), gussetOffsets: kr.gussetOffsets, gussetTris: kr.gussetTris } : loadTestKeptRestSpec());
     return factor;
   }
   function loadTestGeoKey(geo) {
@@ -13616,8 +13633,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (all) {
       // (the steps and the description of the test shown only once there are results to show one from --
       // and its force: another force, or pushed to failure, runs that test again, the others as they were)
-      const showOne = !loadTestAllBusy && loadTestAllFresh();
-      const keep = rows.filter(([label]) => label === "Car weight" || (showOne && (label === "Force" || label === "Steps" || label === null)));
+      // (none of it until a test is picked from the list: its force, description, the car weight, its steps)
+      const showOne = loadTestShowsOne();
+      const keep = showOne ? rows.filter(([label]) => label === "Car weight" || label === "Force" || label === "Steps" || label === null) : [];
       rows.length = 0;
       rows.push([null, loadTestAllPanel()], ...keep);
     }
@@ -13631,8 +13649,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     }
     // (A row with no label: a line across, the test's description.)
     rows.forEach(([label, ctl2]) => panel.appendChild(label == null ? ctl2 : el("div", { class: "load-test-row" }, [el("span", { class: "load-test-row-label" }, [label]), ctl2])));
-    // (Setting up a new test: no results, so none of what goes with them.)
-    const shownIf = all ? "" : "display:none";
+    // (Setting up a new test: no results, so none of what goes with them -- nor, running them all, until one is picked.)
+    const shownIf = all && loadTestShowsOne() ? "" : "display:none";
     panel.appendChild(el("div", { id: "loadTestResults", class: "load-test-result", style: shownIf }));
     // The tube colors: by load (the palette below) or by tubing (filled in with the results).
     panel.appendChild(el("div", { id: "loadTestTubing", style: shownIf }));
