@@ -3,106 +3,110 @@
 window.TEMPLATE_MODEL_THUMBS = {
  "rally-cage-double-v": {
   "src": "images/templates/model-3d/rally-cage-double-v.jpg",
-  "key": "ffa3e9a4"
+  "key": "887072fa"
+ },
+ "wrc27": {
+  "src": "images/templates/model-3d/wrc27.jpg",
+  "key": "38f3a6c9"
  },
  "road-racing-basic": {
   "src": "images/templates/model-3d/road-racing-basic.jpg",
-  "key": "dbfa69b4"
+  "key": "3960e9e2"
  },
  "nhra-drag-racing": {
   "src": "images/templates/model-3d/nhra-drag-racing.jpg",
-  "key": "901c1894"
+  "key": "b3917e8e"
  },
  "half-rollcage": {
   "src": "images/templates/model-3d/half-rollcage.jpg",
-  "key": "de1ec744"
+  "key": "839bf22a"
  },
  "worst-cage": {
   "src": "images/templates/model-3d/worst-cage.jpg",
-  "key": "8ae5cdc3"
+  "key": "96c9d325"
  },
  "cttc-roll-cage-a1": {
   "src": "images/templates/model-3d/cttc-roll-cage-a1.jpg",
-  "key": "6223fe29"
+  "key": "3c965adb"
  },
  "cttc-roll-cage-a2": {
   "src": "images/templates/model-3d/cttc-roll-cage-a2.jpg",
-  "key": "aa616f85"
+  "key": "c0b0ac83"
  },
  "cttc-roll-cage-b1": {
   "src": "images/templates/model-3d/cttc-roll-cage-b1.jpg",
-  "key": "895a9594"
+  "key": "1f23d236"
  },
  "cttc-roll-cage-b2": {
   "src": "images/templates/model-3d/cttc-roll-cage-b2.jpg",
-  "key": "6e2e2369"
+  "key": "220ce16f"
  },
  "cttc-roll-cage-b3": {
   "src": "images/templates/model-3d/cttc-roll-cage-b3.jpg",
-  "key": "c536bd4"
+  "key": "89b9ebb2"
  },
  "cttc-roll-cage-a-optional": {
   "src": "images/templates/model-3d/cttc-roll-cage-a-optional.jpg",
-  "key": "7b73d95d"
+  "key": "3fcfec77"
  },
  "subaru-gc-broken-motorsports": {
   "src": "images/templates/model-3d/subaru-gc-broken-motorsports.jpg",
-  "key": "8c9bef0a"
+  "key": "9766cfa4"
  },
  "subaru-gd-broken-motorsports": {
   "src": "images/templates/model-3d/subaru-gd-broken-motorsports.jpg",
-  "key": "6a14683c"
+  "key": "942e6c3e"
  },
  "subaru-vab-custom-cages": {
   "src": "images/templates/model-3d/subaru-vab-custom-cages.jpg",
-  "key": "8b6342c7"
+  "key": "44942b6d"
  },
  "ford-fiesta-mk6-custom-cages": {
   "src": "images/templates/model-3d/ford-fiesta-mk6-custom-cages.jpg",
-  "key": "f7a32b35"
+  "key": "6fe7ebef"
  },
  "mazda-mx5-cagekits": {
   "src": "images/templates/model-3d/mazda-mx5-cagekits.jpg",
-  "key": "b5b31830"
+  "key": "893581b6"
  },
  "datsun-240z-cagekits": {
   "src": "images/templates/model-3d/datsun-240z-cagekits.jpg",
-  "key": "57210c36"
+  "key": "342a0054"
  },
  "bmw-e92-cagekits": {
   "src": "images/templates/model-3d/bmw-e92-cagekits.jpg",
-  "key": "8787c971"
+  "key": "c1ad02af"
  },
  "autopower-rally-cage-scca": {
   "src": "images/templates/model-3d/autopower-rally-cage-scca.jpg",
-  "key": "471fd049"
+  "key": "21c865df"
  },
  "porsche-gt3-cup": {
   "src": "images/templates/model-3d/porsche-gt3-cup.jpg",
-  "key": "580d5e7f"
+  "key": "6d114235"
  },
  "audi-rs4-rally": {
   "src": "images/templates/model-3d/audi-rs4-rally.jpg",
-  "key": "8b952030"
+  "key": "6e05a7c6"
  },
  "brz-rally-9hio": {
   "src": "images/templates/model-3d/brz-rally-9hio.jpg",
-  "key": "8f0e5b72"
+  "key": "20f013cc"
  },
  "subaru-sti-hillclimb-9hio": {
   "src": "images/templates/model-3d/subaru-sti-hillclimb-9hio.jpg",
-  "key": "850e08ca"
+  "key": "884d888"
  },
  "bmw-road-racing-9hio": {
   "src": "images/templates/model-3d/bmw-road-racing-9hio.jpg",
-  "key": "acc1aa93"
+  "key": "675f6539"
  },
  "honda-fit-rally-9hio": {
   "src": "images/templates/model-3d/honda-fit-rally-9hio.jpg",
-  "key": "9e60eb83"
+  "key": "d24944e9"
  },
  "mustang-road-racing-9hio": {
   "src": "images/templates/model-3d/mustang-road-racing-9hio.jpg",
-  "key": "604c4e27"
+  "key": "169cf9a1"
  }
 };
