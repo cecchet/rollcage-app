@@ -3270,7 +3270,7 @@
   // pre-rendered template thumbnails then count as stale until they're
   // rebuilt, and pictures' "Selected parts" snapshots are redrawn (see
   // refreshPartsShots).
-  const MODEL_LOOK_REV = 6;
+  const MODEL_LOOK_REV = 7;
   // What a template's thumbnail was drawn from: a hash of its design.
   function templateThumbKey(t) {
     const s = MODEL_LOOK_REV + JSON.stringify([t.vehicle, t.pathId, t.answers]);
@@ -10511,7 +10511,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   const WRC27_ROOF_FILES = ["left", "right"].flatMap((s) => ["WRC27 253-14 front " + s + ".stl", "WRC27 253-14 rear " + s + ".stl", "WRC27 front V " + s + ".stl"]);
   // (and its own: the middle hoop's foot plates, and its gussets -- tacos)
   const WRC27_FOOT_FILES = ["Foot WRC27 middle hoop left.stl", "Foot WRC27 middle hoop right.stl"];
-  const WRC27_GUSSET_FILES = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing front", "crossing rear", "front V tip", "253-14 tip", "253-22 tip",
+  // (the main hoop foot's other designs' parts, copied under the middle hoop: main hoop's -> its own)
+  const WRC27_FOOT_EXTRAS = ["left", "right"].flatMap((side) => ["Foot cube ", "Foot double-plane ", "Foot rocker base ", "Foot rocker fold "]
+    .map((k) => [k + "main_hoop_" + side + ".virtual", k + "wrc27_middle_hoop_" + side + ".virtual"]));
+  const WRC27_GUSSET_FILES = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing rear", "front V tip", "253-14 tip", "253-22 tip",
     "roof corner outer", "roof corner inner", "253-7 top across", "253-7 top leg"]
     .map((k) => "WRC27 gusset " + k + " " + s + ".stl"));
   function isWrc27Cage() { return getAnswer("wrc27_cage").value === "yes"; }
@@ -10533,7 +10536,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // over each other); any other cage, the laterals.
     (getAnswer("main_structure_layout").value === "halo" ? ["Front left lateral.stl", "Front right lateral.stl"] : HALO_FILES).forEach((f) => { colors[f] = "hidden"; });
     // (the WRC27 cage's parts: only on it -- see below)
-    [WRC27_HOOP_FILE].concat(WRC27_ROOF_FILES, WRC27_FOOT_FILES, WRC27_GUSSET_FILES).forEach((f) => { colors[f] = "hidden"; });
+    [WRC27_HOOP_FILE].concat(WRC27_ROOF_FILES, WRC27_FOOT_FILES, WRC27_GUSSET_FILES, WRC27_FOOT_EXTRAS.map((x) => x[1])).forEach((f) => { colors[f] = "hidden"; });
 
     // Driver/Codriver mannequins -- not tied to any checklist answer, so
     // resolved independently of everything below. The driver is always
@@ -10881,7 +10884,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (isWrc27Cage()) {
       colors[WRC27_HOOP_FILE] = CAGE_COLOR.main;
       owner[WRC27_HOOP_FILE] = "main_structure_layout";
-      WRC27_FOOT_FILES.forEach((f) => { colors[f] = CAGE_COLOR.foot; owner[f] = "mounting_feet_design"; });
+      // (its feet: the main hoop's design -- the plate as the main hoop's is drawn, and its other parts)
+      WRC27_FOOT_FILES.forEach((f) => { colors[f] = colors["Foot main rollbar " + (/left/.test(f) ? "left" : "right") + ".stl"] || CAGE_COLOR.foot; owner[f] = "mounting_feet_design"; });
+      WRC27_FOOT_EXTRAS.forEach(([src, f]) => { colors[f] = colors[src] || "hidden"; owner[f] = "mounting_feet_design"; });
       // (253-22's tip gussets with a 253-22)
       WRC27_GUSSET_FILES.filter((f) => !/253-22|roof corner|253-7/.test(f) || (/253-22/.test(f) && getAnswer("backstay_diagonals").value === "253-22")).forEach((f) => { colors[f] = CAGE_COLOR.gussetTaco; });
       ["left", "right"].forEach((side) => {
@@ -13084,9 +13089,16 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             const headOf = (r) => (r.error ? r.error : r.collapsed ? "Holds at most " + loadTestDaN(r.peak) : r.deflection.toFixed(1) + " mm");
             const statusOf = (r) => { const st = loadTestReportStatus(r); return el("span", { class: "load-test-all-status " + st.kind }, [st.text]); };
             const on = !busy && sameLoadTest(cur, t.spec);
-            // (the one shown: its push played again)
-            const replay = on ? el("span", { class: "btn small secondary load-test-all-replay", role: "button", title: "Play this test's push again from the start",
-              onclick: (e) => { e.stopPropagation(); loadTestReplay(); } }, ["↻ Replay"]) : null;
+            // (the one shown: the previous and next tests run, to step through the results without the list)
+            const ran = tests.filter((x) => x.r && (!two || x.kr)), at = ran.indexOf(t);
+            const step = (d, label, title) => {
+              const to = ran[at + d];
+              return el("span", { class: "btn small secondary load-test-all-replay" + (to ? "" : " disabled"), role: "button", "aria-disabled": to ? "false" : "true",
+                title: to ? title + ": " + to.num + " " + to.load + (to.label ? " -- " + to.label : "") : "No " + title.toLowerCase(),
+                onclick: (e) => { e.stopPropagation(); if (to) loadTestShowFromAll(to); } }, [label]);
+            };
+            const replay = on && at !== -1 ? el("span", { class: "load-test-all-nav" }, [
+              step(-1, "◀ Prev", "Previous test"), el("span", { class: "load-test-muted" }, [" " + (at + 1) + "/" + ran.length + " "]), step(1, "Next ▶", "Next test")]) : null;
             if (two) {
               // One line per cage, under the test's name.
               const line = (r, cls) => el("span", { class: "load-test-all-line " + cls }, [el("span", { class: "load-test-all-head" }, [headOf(r)]), statusOf(r)]);

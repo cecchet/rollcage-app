@@ -215,17 +215,21 @@
   const WRC27_BARS = ["left", "right"].flatMap((s) => [wrc27Bar("253-14 front", s), wrc27Bar("253-14 rear", s), wrc27Bar("front V", s)]);
   // (its own feet: the main rollbar's plates, moved under its legs)
   const wrc27Foot = (side) => "Foot WRC27 middle hoop " + side + ".stl";
+  // (and the main hoop foot's other designs' parts -- 253-53's second plane, 253-54's box,
+  // 253-55/56's step -- copied under it too: see footExtraFiles)
+  const WRC27_FOOT_ROW = (side) => "wrc27_middle_hoop_" + side;
   // Its gussets (tacos), each side: where the middle hoop meets the
   // lateral (2 in the roof's plane, 2 in the side's), where it crosses
-  // 253-14 (2), and at the V tips, outside each bar: the front V's on the
+  // 253-14 (1, behind it), and at the V tips, outside each bar: the front V's on the
   // windshield bar, 253-14's on the main hoop's front and 253-22's on its back;
   // the roof's front corner gusset as 2, one each side of 253-14's front bar
   // (in place of the one across the corner), and 253-7's top, one each side
   // of the diagonal (toward the hoop's top, and down its leg).
-  const WRC27_GUSSETS = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing front", "crossing rear", "front V tip", "253-14 tip", "253-22 tip",
+  const WRC27_GUSSETS = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing rear", "front V tip", "253-14 tip", "253-22 tip",
     "roof corner outer", "roof corner inner", "253-7 top across", "253-7 top leg"]
     .map((k) => "WRC27 gusset " + k + " " + s + ".stl"));
-  const WRC27_FILES = new Set([WRC27_HOOP].concat(WRC27_BARS, [wrc27Foot("left"), wrc27Foot("right")], WRC27_GUSSETS));
+  const WRC27_FOOT_EXTRAS = ["left", "right"].flatMap((side) => [footCubeFile, doublePlaneFile, rockerBaseFile, rockerFoldFile].map((f) => [f("main_hoop_" + side), f(WRC27_FOOT_ROW(side))]));
+  const WRC27_FILES = new Set([WRC27_HOOP].concat(WRC27_BARS, [wrc27Foot("left"), wrc27Foot("right")], WRC27_GUSSETS, WRC27_FOOT_EXTRAS.map((x) => x[1])));
   // 253-33 (drawn here too, see update253_33): each side's short bar from
   // the front lateral's bend across to 253-15.
   const BAR_33_FILES = ["253-33 left.stl", "253-33 right.stl"];
@@ -663,6 +667,10 @@
         g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(plate.geometry.attributes.position.array.length), 3));
         if (plate.geometry.index) g.setIndex(plate.geometry.index.clone());
         addProceduralPart(wrc27Foot(side), g, new THREE.Vector3());
+      });
+      WRC27_FOOT_EXTRAS.forEach(([src, file]) => {
+        const m = meshes[src];
+        if (m) addProceduralPart(file, m.geometry.clone(), m.position, m.quaternion);
       });
       const tri = [new THREE.Vector3(), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)];
       WRC27_GUSSETS.forEach((file) => {
@@ -2502,6 +2510,14 @@
         const fp = new Float32Array(pp.length * 3);
         pp.forEach((q, i) => { fp[i * 3] = q.x + shift; fp[i * 3 + 1] = q.y; fp[i * 3 + 2] = q.z; });
         set(foot, fp);
+        // (its other designs' parts, moved along the car as much)
+        WRC27_FOOT_EXTRAS.filter(([src]) => src.endsWith("main_hoop_" + side + ".virtual")).forEach(([src, file]) => {
+          const m = meshes[src], c = meshes[file];
+          if (!m || !c) return;
+          c.position.copy(m.position);
+          c.position.x += shift;
+          c.quaternion.copy(m.quaternion);
+        });
       }
       // Where it meets the lateral: the lateral's roof run (its points near
       // its top, from end to end) where the middle hoop's top is.
@@ -2523,9 +2539,8 @@
         gusset("WRC27 gusset lateral side front " + side + ".stl", P, fwd, down);
         gusset("WRC27 gusset lateral side rear " + side + ".stl", P, fwd.clone().negate(), down);
       }
-      // Where it crosses 253-14: in front, outside it; behind, inside it.
-      const J = side === "left" ? JL : JR, front = side === "left" ? l.front : r.front;
-      gusset("WRC27 gusset crossing front " + side + ".stl", J, inward.clone().negate(), unit(J, front));
+      // Where it crosses 253-14: behind it, inside 253-14 (in front, the lateral's own gusset is there).
+      const J = side === "left" ? JL : JR;
       gusset("WRC27 gusset crossing rear " + side + ".stl", J, inward, unit(J, rear));
       // The V tips, outside each bar: between it and the tube it ends on
       // (the windshield bar, the main hoop's top -- both across the car).

@@ -321,6 +321,8 @@ div.load-test-all-item:not(.running):not(.pending) { cursor: default; }
 .load-test-all-both { display: flex; flex-direction: column; gap: 2px; }
 .load-test-all-line { display: grid; grid-template-columns: minmax(6em, 1fr) minmax(8em, 1.2fr); gap: 8px; align-items: baseline; border-left: 3px solid; padding-left: 6px; }
 .load-test-all-replay { padding: 1px 8px; white-space: nowrap; }
+.load-test-all-replay.disabled { opacity: 0.4; cursor: default; }
+.load-test-all-nav { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 /* the summary's "Why": what differs between the two, and why it shows */
 .load-test-why { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
 .load-test-why p { margin: 4px 0 0; color: var(--muted); }
