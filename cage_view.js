@@ -20,7 +20,7 @@
   // is invisible to any browser or CDN that already cached the old ones
   // under that same URL. Bump this whenever any file in cage_parts/ changes,
   // even if PARTS itself doesn't.
-  const CAGE_PARTS_VERSION = 9;
+  const CAGE_PARTS_VERSION = 10;
   const DEFAULT_BACKGROUND = 0x1b1e22;
 
   const PARTS = [
@@ -205,6 +205,33 @@
   // Drawn bars ("bars"): the dash's transverse X and the OEM (square) dash bar.
   const BAR_FILES = Object.keys(GUSSET_DATA.bars || {});
   const GENERATED_FILES = Object.keys(GUSSET_DATA.plates).concat(Object.keys(GUSSET_DATA.side), PIECE_FILES, BEND_GUSSET_FILES, TRI_FILES, BAR_FILES);
+  // The WRC27 cage's own parts (drawn here, see updateWrc27): a middle hoop
+  // -- the main rollbar's shape leaning WRC27_LEAN degrees forward, its top
+  // crossing the middle of 253-14's V -- 253-14 cut in half bars on each side
+  // of it, and a V from where they cross it to the windshield bar's middle.
+  const WRC27_HOOP = "WRC27 middle hoop.stl";
+  const WRC27_LEAN = 0; // (degrees forward, measured on the hoop's own legs: vertical)
+  const wrc27Bar = (kind, side) => "WRC27 " + kind + " " + side + ".stl";
+  const WRC27_BARS = ["left", "right"].flatMap((s) => [wrc27Bar("253-14 front", s), wrc27Bar("253-14 rear", s), wrc27Bar("front V", s)]);
+  // (its own feet: the main rollbar's plates, moved under its legs)
+  const wrc27Foot = (side) => "Foot WRC27 middle hoop " + side + ".stl";
+  // Its gussets (tacos), each side: where the middle hoop meets the
+  // lateral (2 in the roof's plane, 2 in the side's), where it crosses
+  // 253-14 (2), and at the V tips, outside each bar: the front V's on the
+  // windshield bar, 253-14's on the main hoop's front and 253-22's on its back.
+  const WRC27_GUSSETS = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing front", "crossing rear", "front V tip", "253-14 tip", "253-22 tip"]
+    .map((k) => "WRC27 gusset " + k + " " + s + ".stl"));
+  const WRC27_FILES = new Set([WRC27_HOOP].concat(WRC27_BARS, [wrc27Foot("left"), wrc27Foot("right")], WRC27_GUSSETS));
+  // 253-33 (drawn here too, see update253_33): each side's short bar from
+  // the front lateral's bend across to 253-15.
+  const BAR_33_FILES = ["253-33 left.stl", "253-33 right.stl"];
+  // 253-15's optional top gusset: in the narrow angle between 253-15 and the
+  // front lateral's windscreen pillar, where they meet at the top.
+  const TOP_15_GUSSETS = ["253-15 gusset top left.stl", "253-15 gusset top right.stl"];
+  // (placed from the cage as drawn, after the angles: left out of their deformation)
+  const DERIVED_FILES = new Set([...WRC27_FILES, ...BAR_33_FILES, ...TOP_15_GUSSETS]);
+  // (the drawn gussets' designs and sizes, as setGussets last had them)
+  let gussetSpec = { sizes: {}, designs: {} };
   // 253-53 (double plane plate) similarly has no modeled geometry of its
   // own -- it reuses the real base plate PLUS a duplicate of that same
   // plate, rotated 90 degrees about Y so it stands as a second plane
@@ -588,6 +615,7 @@
           createFootExtras();
           createGeneratedParts();
           createHaloParts();
+          createWrc27Parts();
           ready = true;
           fitCamera();
           onReadyCbs.forEach((cb) => cb());
@@ -607,6 +635,49 @@
         addProceduralPart(file, geometry, new THREE.Vector3());
         meshes[file].userData.genKey = "{}";
       });
+    }
+
+    // The WRC27 cage's parts (see WRC27_FILES): the middle hoop as many
+    // vertices as the main rollbar, each bar a straight tube -- placed by
+    // updateWrc27, from the cage as drawn.
+    function createWrc27Parts() {
+      const main = meshes["Main rollbar.stl"];
+      if (!main) return;
+      const hoop = new THREE.BufferGeometry();
+      hoop.setAttribute("position", new THREE.BufferAttribute(new Float32Array(main.geometry.attributes.position.array.length), 3));
+      if (main.geometry.index) hoop.setIndex(main.geometry.index.clone());
+      addProceduralPart(WRC27_HOOP, hoop, new THREE.Vector3());
+      WRC27_BARS.forEach((file) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.BufferAttribute(tubePositions(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 0, 0), 2.5), 3));
+        addProceduralPart(file, g, new THREE.Vector3());
+      });
+      ["left", "right"].forEach((side) => {
+        const plate = meshes["Foot main rollbar " + side + ".stl"];
+        if (!plate) return;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(plate.geometry.attributes.position.array.length), 3));
+        if (plate.geometry.index) g.setIndex(plate.geometry.index.clone());
+        addProceduralPart(wrc27Foot(side), g, new THREE.Vector3());
+      });
+      const tri = [new THREE.Vector3(), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)];
+      WRC27_GUSSETS.forEach((file) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.BufferAttribute(prismPositions(tri, new THREE.Vector3(0, 0, 1), 1), 3));
+        addProceduralPart(file, g, new THREE.Vector3());
+      });
+      updateWrc27();
+      BAR_33_FILES.forEach((file) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.BufferAttribute(tubePositions(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 0, 0), 2), 3));
+        addProceduralPart(file, g, new THREE.Vector3());
+      });
+      TOP_15_GUSSETS.forEach((file) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.BufferAttribute(prismPositions([new THREE.Vector3(), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)], new THREE.Vector3(0, 0, 1), 1), 3));
+        addProceduralPart(file, g, new THREE.Vector3());
+      });
+      update253_33();
     }
 
     // A halo cage's parts, cut from the front laterals across their roof
@@ -1115,15 +1186,88 @@
   // correct (still pulling inward, not outward) after mirroring for a
   // right-hand-drive car, unlike a fix baked into the STL vertices would.
   const BODY_Y_NUDGE = { "Driver.stl": 4, "Codriver.stl": -6 };
+  let occupantsMirrored = false;
   function setDriverMirrored(mirrored) {
     onReady(() => {
-      DRIVER_MIRROR_FILES.forEach((file) => {
-        const mesh = meshes[file];
-        if (!mesh) return;
-        const nudge = BODY_Y_NUDGE[file] || 0;
-        mesh.position.y = mirrored ? DRIVER_MIRROR_CENTER_Y * 2 - nudge : nudge;
-        mesh.scale.y = mirrored ? -1 : 1;
-      });
+      occupantsMirrored = !!mirrored;
+      placeOccupants();
+    });
+  }
+  // The occupants in their seats, placed against the cage as drawn: raised
+  // OCCUPANT_LIFT off the floor (the seat's mounts and brackets), reclined
+  // about the seat's bottom rear by as much as the main rollbar is drawn
+  // leaning back past its model (the seat back stays parallel to it), then
+  // moved along the car so the seat back is SEAT_BACK_GAP from the main
+  // rollbar's front at its closest. The held prop (wheel, book) moves along
+  // the car with it, not reclined, its middle at the dash bar's height.
+  const OCCUPANT_LIFT = 8, SEAT_BACK_GAP = 9; // (cm)
+  const OCCUPANTS = [{ body: "Driver.stl", prop: "Driver wheel.stl" }, { body: "Codriver.stl", prop: "Codriver book.stl" }];
+  function placeOccupants() {
+    const hoop = meshes["Main rollbar.stl"];
+    // (reclined by how much further back than modeled the hoop's drawn: the seat as modeled is parallel to it)
+    const la = leanAnchors, modeledDeg = la && la.modeledLeanTan ? Math.atan(la.modeledLeanTan) * 180 / Math.PI : 0;
+    const theta = Math.max(0, -(leanDeg == null ? modeledDeg : leanDeg) + modeledDeg) * Math.PI / 180, c = Math.cos(theta), sn = Math.sin(theta);
+    // The main rollbar as drawn: its points, world.
+    let hoopPts = [];
+    if (hoop) {
+      hoop.updateMatrix();
+      const hp = hoop.geometry.attributes.position.array;
+      for (let i = 0; i < hp.length; i += 3) hoopPts.push(new THREE.Vector3(hp[i], hp[i + 1], hp[i + 2]).applyMatrix4(hoop.matrix));
+    }
+    OCCUPANTS.forEach(({ body, prop }) => {
+      const mb = meshes[body];
+      if (!mb) return;
+      const mirror = occupantsMirrored;
+      const yOf = (file, y) => (mirror ? DRIVER_MIRROR_CENTER_Y * 2 - (BODY_Y_NUDGE[file] || 0) - y : y + (BODY_Y_NUDGE[file] || 0));
+      // Its points as modeled (in place, mirrored for a right-hand drive).
+      const raw = mb.userData.rawPositions || mb.geometry.attributes.position.array;
+      let px = -Infinity, pz = Infinity, yMin = Infinity, yMax = -Infinity;
+      for (let i = 0; i < raw.length; i += 3) { px = Math.max(px, raw[i]); pz = Math.min(pz, raw[i + 2]); }
+      // (the pivot: the seat's bottom rear)
+      let pivotX = -Infinity;
+      for (let i = 0; i < raw.length; i += 3) if (raw[i + 2] < pz + 10) pivotX = Math.max(pivotX, raw[i]);
+      const turn = (x, z) => [pivotX + (x - pivotX) * c + (z - pz) * sn, pz + OCCUPANT_LIFT - (x - pivotX) * sn + (z - pz) * c];
+      // How far back it can go: the seat back to the hoop's front, at each height, on its side.
+      let gap = Infinity;
+      const pts = [];
+      for (let i = 0; i < raw.length; i += 3) {
+        const [x, z] = turn(raw[i], raw[i + 2]), y = yOf(body, raw[i + 1]);
+        pts.push([x, y, z]);
+        yMin = Math.min(yMin, y); yMax = Math.max(yMax, y);
+      }
+      if (hoopPts.length) {
+        // (the hoop's front, by 4 cm of height, across the seat's width)
+        const front = new Map();
+        hoopPts.forEach((q) => {
+          if (q.y < yMin - 10 || q.y > yMax + 10) return;
+          const k = Math.round(q.z / 4);
+          front.set(k, Math.min(front.has(k) ? front.get(k) : Infinity, q.x));
+        });
+        pts.forEach(([x, , z]) => { const f = front.get(Math.round(z / 4)); if (f != null) gap = Math.min(gap, f - x); });
+      }
+      const dx = isFinite(gap) ? gap - SEAT_BACK_GAP : 0;
+      // The body: R(theta) about the pivot, then lifted and moved back.
+      mb.rotation.set(0, theta, 0);
+      mb.scale.y = mirror ? -1 : 1;
+      mb.position.set(pivotX + dx - (pivotX * c + pz * sn), mirror ? DRIVER_MIRROR_CENTER_Y * 2 - (BODY_Y_NUDGE[body] || 0) : (BODY_Y_NUDGE[body] || 0),
+        pz + OCCUPANT_LIFT - (-pivotX * sn + pz * c));
+      const mp = meshes[prop];
+      if (mp) {
+        // (up to the dash bar: its middle at the bar's -- as drawn)
+        let lift = OCCUPANT_LIFT;
+        const dash = meshes["Dash bar 253-29.stl"], pr = mp.userData.rawPositions || mp.geometry.attributes.position.array;
+        if (dash) {
+          dash.updateMatrix();
+          const dp = dash.geometry.attributes.position.array, v = new THREE.Vector3();
+          let lo = Infinity, hi = -Infinity, plo = Infinity, phi = -Infinity;
+          for (let i = 0; i < dp.length; i += 3) { v.set(dp[i], dp[i + 1], dp[i + 2]).applyMatrix4(dash.matrix); lo = Math.min(lo, v.z); hi = Math.max(hi, v.z); }
+          for (let i = 2; i < pr.length; i += 3) { plo = Math.min(plo, pr[i]); phi = Math.max(phi, pr[i]); }
+          if (isFinite(lo) && isFinite(plo)) lift = (lo + hi) / 2 - (plo + phi) / 2;
+        }
+        mp.rotation.set(0, 0, 0);
+        mp.scale.y = mirror ? -1 : 1;
+        mp.position.set(dx, mirror ? DRIVER_MIRROR_CENTER_Y * 2 - (BODY_Y_NUDGE[prop] || 0) : (BODY_Y_NUDGE[prop] || 0), lift);
+      }
     });
   }
 
@@ -1170,7 +1314,7 @@
     FOOT_LOCATIONS.forEach(({ row }) => {
       virtual.push(footCubeFile(row), doublePlaneFile(row), rockerBaseFile(row), rockerFoldFile(row));
     });
-    return PARTS.slice().concat(virtual, GENERATED_FILES);
+    return PARTS.slice().concat(virtual, GENERATED_FILES, [...DERIVED_FILES]);
   }
 
   // A mesh's own bounding box, reduced to whichever single axis (x/y/z) has
@@ -1231,7 +1375,8 @@
   }
   // Main hoop leaning angle (degrees from vertical; positive = its top
   // leans toward the front of the car, negative = toward the rear, as in
-  // the checklist's own -10/+10 diagram). The modeled hoop is vertical, and
+  // the checklist's own -10/+10 diagram). The modeled hoop leans about 5
+  // degrees back (modeledLeanTan: the angle drawn is the angle entered), and
   // tilting it alone would pull it off every bar welded to it -- so instead
   // the whole cage is deformed by one smooth world-space field: every
   // point is pushed fore/aft by tan(angle) x its height above the hoop's
@@ -1261,7 +1406,7 @@
   // Bars welded along the backstays -- when a backstay's top is drawn off
   // its junction, their ends on it move with it.
   const FOLLOWS_BACKSTAY = /^(Rear diagonal|253-18|253-19|Rear backstay gusset)/;
-  let leanDeg = 0;
+  let leanDeg = null; // null = as modeled
   // A main rollbar not in one single plane: its two legs lean opposite
   // ways (this many degrees, the left one's top forward), the twist fading
   // to none at the middle of its top -- every bar on it follows, as with
@@ -1737,6 +1882,30 @@
       }).filter((m) => m != null);
       a.doorXAhead = mids.length ? mids.reduce((s, m) => s + m, 0) / mids.length : a.legAhead != null ? a.legAhead / 2 : null;
     }
+    // The main rollbar's own lean as modeled (it isn't quite vertical: about
+    // 5 degrees back), as a tangent the way an entered angle is (> 0: its top
+    // forward) -- fitted on its legs' straight run, seen from the side -- so
+    // the angle entered is the angle drawn.
+    {
+      const mesh = meshes["Main rollbar.stl"], pos = mesh && mesh.userData.basePositions;
+      a.modeledLeanTan = 0;
+      if (pos && a.centerY != null && a.hoopTopWidth) {
+        let zTop = -Infinity;
+        for (let i = 2; i < pos.length; i += 3) zTop = Math.max(zTop, pos[i] + mesh.position.z);
+        let n = 0, mx = 0, mz = 0;
+        const legs = [];
+        for (let i = 0; i < pos.length; i += 3) {
+          const x = pos[i] + mesh.position.x, y = pos[i + 1] + mesh.position.y, z = pos[i + 2] + mesh.position.z;
+          if (Math.abs(y - a.centerY) > 0.4 * a.hoopTopWidth && z > a.z0 + 15 && z < a.z0 + 0.75 * (zTop - a.z0)) { legs.push([x, z]); mx += x; mz += z; n++; }
+        }
+        if (n > 10) {
+          mx /= n; mz /= n;
+          let sxz = 0, szz = 0;
+          legs.forEach(([x, z]) => { sxz += (x - mx) * (z - mz); szz += (z - mz) ** 2; });
+          if (szz) a.modeledLeanTan = (sxz / szz) * dir;
+        }
+      }
+    }
     return a;
   }
   // The front laterals in three parts: the leg, upright from the foot to the
@@ -1944,7 +2113,8 @@
     if (!leanAnchors) leanAnchors = computeLeanAnchors();
     const a = leanAnchors;
     if (!a) return;
-    const k = Math.tan((leanDeg * Math.PI) / 180);
+    // (the entered angle, from the hoop as modeled; none entered: as modeled)
+    const k = leanDeg == null ? 0 : Math.tan((leanDeg * Math.PI) / 180) - (a.modeledLeanTan || 0);
     const kt = Math.tan((twistDeg * Math.PI) / 180);
     // -1..1 across the hoop's width, +1 on the car's left side.
     const sideOf = (q) => Math.max(-1, Math.min(1, ((q.y - a.centerY) / Math.max(1, a.hoopTopWidth / 2)) * a.leftSignY));
@@ -1991,7 +2161,7 @@
       if (pr) doorOut[m[1].toLowerCase()] = pr;
     });
     Object.keys(meshes).forEach((file) => {
-      if (LEAN_EXEMPT.has(file)) return;
+      if (LEAN_EXEMPT.has(file) || DERIVED_FILES.has(file)) return;
       const mesh = meshes[file];
       const base = mesh.userData.basePositions;
       if (!base) return;
@@ -2151,6 +2321,223 @@
       geometry.boundingBox = null;
       geometry.boundingSphere = null;
     });
+    updateWrc27();
+    update253_33();
+    placeOccupants();
+  }
+  // 253-33 (BAR_33_FILES), on the cage as drawn: on each side, from the
+  // front lateral's bend (where its leg starts following the windscreen
+  // pillar -- 253-15 is furthest from it there) straight across to the
+  // nearest point of 253-15's line (its foot to its top: either build).
+  function update253_33() {
+    if (!leanAnchors) leanAnchors = computeLeanAnchors();
+    const a = leanAnchors;
+    if (!a) return;
+    const pointsOf = (mesh) => {
+      mesh.updateMatrix();
+      const p = mesh.geometry.attributes.position.array, out = [];
+      for (let i = 0; i < p.length; i += 3) out.push(new THREE.Vector3(p[i], p[i + 1], p[i + 2]).applyMatrix4(mesh.matrix));
+      return out;
+    };
+    const mean = (pts) => pts.reduce((t, q) => t.add(q), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, pts.length));
+    // A bar's 2 end faces' middles (its lowest and highest points).
+    const zEnds = (mesh) => {
+      const pts = pointsOf(mesh);
+      let lo = Infinity, hi = -Infinity;
+      pts.forEach((q) => { lo = Math.min(lo, q.z); hi = Math.max(hi, q.z); });
+      return { lo: mean(pts.filter((q) => q.z < lo + 2)), hi: mean(pts.filter((q) => q.z > hi - 2)) };
+    };
+    // A tube's axis at height z: the middle of its points around it.
+    const axisAt = (pts, z) => {
+      for (const tol of [2, 4, 8]) {
+        const ring = pts.filter((q) => Math.abs(q.z - z) < tol);
+        if (ring.length) return mean(ring);
+      }
+      return null;
+    };
+    const set = (mesh, positions, key) => {
+      if (mesh.userData.barKey === key) return;
+      mesh.userData.barKey = key;
+      mesh.geometry.attributes.position.array.set(positions);
+      mesh.geometry.attributes.position.needsUpdate = true;
+      mesh.userData.basePositions = positions;
+      mesh.geometry.deleteAttribute("normal");
+      mesh.geometry.computeVertexNormals();
+      mesh.geometry.boundingBox = null;
+      mesh.geometry.boundingSphere = null;
+    };
+    ["left", "right"].forEach((side) => {
+      const lat = meshes["Front " + side + " lateral.stl"];
+      const cap = side === "left" ? "Left" : "Right";
+      const two = litFiles.has("253-15 " + side + " upper.stl") && meshes["253-15 " + side + " lower.stl"];
+      const one = meshes["253-15 " + cap + ".stl"];
+      if (!lat || !(two || one)) return;
+      // 253-15 as drawn: its foot, (2 bars) where they meet, its top.
+      const line = two ? [zEnds(meshes["253-15 " + side + " lower.stl"]).lo, zEnds(meshes["253-15 " + side + " lower.stl"]).hi, zEnds(meshes["253-15 " + side + " upper.stl"]).hi]
+        : [zEnds(one).lo, zEnds(one).hi];
+      const latPts = pointsOf(lat);
+      // 253-33: from the front lateral at its bend (253-15 furthest from it
+      // there) straight to 253-15, square to it -- to the nearest point of
+      // 253-15 as drawn (either build).
+      const bar = meshes["253-33 " + side + ".stl"];
+      const B = bar && a.legBendZ != null && axisAt(latPts, a.legBendZ);
+      if (B) {
+        let Q = null;
+        for (let i = 1; i < line.length; i++) {
+          const p = line[i - 1], d = line[i].clone().sub(p);
+          const t = Math.max(0, Math.min(1, B.clone().sub(p).dot(d) / (d.lengthSq() || 1)));
+          const c = p.clone().addScaledVector(d, t);
+          if (!Q || c.distanceTo(B) < Q.distanceTo(B)) Q = c;
+        }
+        if (Q) set(bar, tubePositions(B, Q, 2), B.toArray().concat(Q.toArray()).map((x) => x.toFixed(2)).join(","));
+      }
+      // The top gusset: from 253-15's top, along it and along the pillar.
+      const g = meshes["253-15 gusset top " + side + ".stl"];
+      const T = line[line.length - 1], below = line[line.length - 2];
+      const L = axisAt(latPts, T.z - 20);
+      if (g && L) {
+        const file = "253-15 gusset top " + side + ".stl";
+        const d = { P: T.toArray(), u: below.clone().sub(T).normalize().toArray(), v: L.clone().sub(T).normalize().toArray(), r: 2 };
+        set(g, platePositions(d, gussetSpec.sizes[file], gussetSpec.designs[file]), JSON.stringify([d, gussetSpec.sizes[file], gussetSpec.designs[file]]));
+      }
+    });
+  }
+  // The WRC27 cage's parts (WRC27_FILES), placed on the cage as drawn (the
+  // angles entered applied): 253-14's 2 bars, from the front corners to
+  // the middle of the main rollbar's top, each cut at its middle -- where
+  // the middle hoop's top crosses it -- and the V from there to the
+  // windshield bar's middle. The middle hoop is the main rollbar's shape
+  // (as modeled) leaning WRC27_LEAN degrees forward, moved along the car so
+  // its top is at those crossings.
+  function updateWrc27() {
+    const hoop = meshes[WRC27_HOOP], main = meshes["Main rollbar.stl"], T = meshes["Transverse member.stl"];
+    const L = meshes["Roof bar 253-14 left.stl"], R = meshes["Roof bar 253-14 right.stl"];
+    if (!hoop || !main || !T || !L || !R) return;
+    if (!leanAnchors) leanAnchors = computeLeanAnchors();
+    const a = leanAnchors;
+    if (!a) return;
+    // A mesh's points as drawn (world).
+    const pointsOf = (mesh) => {
+      mesh.updateMatrix();
+      const p = mesh.geometry.attributes.position.array, out = [];
+      for (let i = 0; i < p.length; i += 3) out.push(new THREE.Vector3(p[i], p[i + 1], p[i + 2]).applyMatrix4(mesh.matrix));
+      return out;
+    };
+    const mean = (pts) => pts.reduce((s, q) => s.add(q), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, pts.length));
+    // A roof bar's ends: its points near its frontmost and rearmost.
+    const xEnds = (mesh) => {
+      const pts = pointsOf(mesh);
+      let lo = Infinity, hi = -Infinity;
+      pts.forEach((q) => { lo = Math.min(lo, q.x); hi = Math.max(hi, q.x); });
+      return { lo: mean(pts.filter((q) => q.x < lo + 2)), hi: mean(pts.filter((q) => q.x > hi - 2)) };
+    };
+    const eL = xEnds(L), eR = xEnds(R);
+    // (front: the end toward the windshield)
+    const fr = (e) => (a.dir < 0 ? { front: e.lo, rear: e.hi } : { front: e.hi, rear: e.lo });
+    const l = fr(eL), r = fr(eR);
+    const rear = l.rear.clone().add(r.rear).multiplyScalar(0.5);
+    const JL = l.front.clone().lerp(rear, 0.5), JR = r.front.clone().lerp(rear, 0.5);
+    const W = mean(pointsOf(T));
+    const key = [l.front, r.front, rear, W].map((q) => q.toArray().map((x) => x.toFixed(2)).join(",")).join("|");
+    if (hoop.userData.wrcKey === key) return;
+    hoop.userData.wrcKey = key;
+    const set = (mesh, positions) => {
+      mesh.geometry.attributes.position.array.set(positions);
+      mesh.geometry.attributes.position.needsUpdate = true;
+      mesh.userData.basePositions = positions;
+      mesh.geometry.deleteAttribute("normal");
+      mesh.geometry.computeVertexNormals();
+      mesh.geometry.boundingBox = null;
+      mesh.geometry.boundingSphere = null;
+    };
+    // The middle hoop: the main rollbar as modeled, leaned forward, its top's
+    // middle moved to the crossings' (along the car).
+    main.updateMatrix();
+    const base = main.userData.rawPositions || main.userData.basePositions;
+    const pts = [];
+    for (let i = 0; i < base.length; i += 3) pts.push(new THREE.Vector3(base[i], base[i + 1], base[i + 2]).applyMatrix4(main.matrix));
+    let zTop = -Infinity;
+    pts.forEach((q) => { zTop = Math.max(zTop, q.z); });
+    // (its legs' own slope as modeled -- not quite vertical -- fitted on
+    // their straight run, so the middle hoop leans truly WRC27_LEAN degrees)
+    const legs = pts.filter((q) => Math.abs(q.y - a.centerY) > 0.4 * a.hoopTopWidth && q.z > a.z0 + 15 && q.z < a.z0 + 0.75 * (zTop - a.z0));
+    const mz = mean(legs).z, mx = mean(legs).x;
+    let sxz = 0, szz = 0;
+    legs.forEach((q) => { sxz += (q.x - mx) * (q.z - mz); szz += (q.z - mz) ** 2; });
+    const s0 = szz ? sxz / szz : 0;
+    const k = a.dir * Math.tan((WRC27_LEAN * Math.PI) / 180) - s0;
+    const lean = (q) => k * (q.z - a.z0);
+    const top = pts.filter((q) => q.z > zTop - 6 && Math.abs(q.y - a.centerY) < 6);
+    const topX = mean(top.map((q) => new THREE.Vector3(q.x + lean(q), q.y, q.z))).x;
+    const dx = (JL.x + JR.x) / 2 - topX;
+    const out = new Float32Array(base.length);
+    pts.forEach((q, i) => { out[i * 3] = q.x + lean(q) + dx; out[i * 3 + 1] = q.y; out[i * 3 + 2] = q.z; });
+    set(hoop, out);
+    const bar = (file, p, q) => meshes[file] && set(meshes[file], tubePositions(p, q, 2.5));
+    bar(wrc27Bar("253-14 front", "left"), l.front, JL);
+    bar(wrc27Bar("253-14 rear", "left"), JL, rear);
+    bar(wrc27Bar("253-14 front", "right"), r.front, JR);
+    bar(wrc27Bar("253-14 rear", "right"), JR, rear);
+    bar(wrc27Bar("front V", "left"), JL, W);
+    bar(wrc27Bar("front V", "right"), JR, W);
+    // Each side: the middle hoop's legs (as now drawn), its foot plate under
+    // them, and its gussets.
+    const hoopPts = [];
+    for (let i = 0; i < out.length; i += 3) hoopPts.push(new THREE.Vector3(out[i], out[i + 1], out[i + 2]));
+    const xH = (JL.x + JR.x) / 2;
+    const unit = (p, q) => q.clone().sub(p).normalize();
+    const gusset = (file, P, u, v) => meshes[file] && set(meshes[file], platePositions({ P: P.toArray(), u: u.toArray(), v: v.toArray(), r: 2.5 }, null, "taco"));
+    ["left", "right"].forEach((side) => {
+      const onSide = (q) => (q.y - a.centerY) * a.leftSignY * (side === "left" ? 1 : -1) > 0;
+      const inward = new THREE.Vector3(0, side === "left" ? -a.leftSignY : a.leftSignY, 0);
+      // The foot plate: the main rollbar's, moved along the car under the leg.
+      const plate = meshes["Foot main rollbar " + side + ".stl"], foot = meshes[wrc27Foot(side)];
+      const legFoot = mean(hoopPts.filter((q) => onSide(q) && q.z < a.z0 + 4));
+      if (plate && foot) {
+        const pp = pointsOf(plate), shift = legFoot.x - mean(pp).x;
+        const fp = new Float32Array(pp.length * 3);
+        pp.forEach((q, i) => { fp[i * 3] = q.x + shift; fp[i * 3 + 1] = q.y; fp[i * 3 + 2] = q.z; });
+        set(foot, fp);
+      }
+      // Where it meets the lateral: the lateral's roof run (its points near
+      // its top, from end to end) where the middle hoop's top is.
+      const lat = meshes["Front " + side + " lateral.stl"];
+      if (lat) {
+        const lp = pointsOf(lat);
+        let zMax = -Infinity;
+        lp.forEach((q) => { zMax = Math.max(zMax, q.z); });
+        const run = lp.filter((q) => q.z > zMax - 5);
+        let lo = Infinity, hi = -Infinity;
+        run.forEach((q) => { lo = Math.min(lo, q.x); hi = Math.max(hi, q.x); });
+        const A = mean(run.filter((q) => q.x < lo + 3)), B = mean(run.filter((q) => q.x > hi - 3));
+        const P = A.clone().lerp(B, (xH - A.x) / ((B.x - A.x) || 1));
+        const fwd = (a.dir < 0 ? unit(B, A) : unit(A, B));
+        const legPt = mean(hoopPts.filter((q) => onSide(q) && Math.abs(q.z - (P.z - 25)) < 2));
+        const down = unit(P, legPt);
+        gusset("WRC27 gusset lateral roof front " + side + ".stl", P, fwd, inward);
+        gusset("WRC27 gusset lateral roof rear " + side + ".stl", P, fwd.clone().negate(), inward);
+        gusset("WRC27 gusset lateral side front " + side + ".stl", P, fwd, down);
+        gusset("WRC27 gusset lateral side rear " + side + ".stl", P, fwd.clone().negate(), down);
+      }
+      // Where it crosses 253-14: in front, outside it; behind, inside it.
+      const J = side === "left" ? JL : JR, front = side === "left" ? l.front : r.front;
+      gusset("WRC27 gusset crossing front " + side + ".stl", J, inward.clone().negate(), unit(J, front));
+      gusset("WRC27 gusset crossing rear " + side + ".stl", J, inward, unit(J, rear));
+      // The V tips, outside each bar: between it and the tube it ends on
+      // (the windshield bar, the main hoop's top -- both across the car).
+      const outward = inward.clone().negate();
+      gusset("WRC27 gusset front V tip " + side + ".stl", W, outward, unit(W, J));
+      gusset("WRC27 gusset 253-14 tip " + side + ".stl", rear, outward, unit(rear, J));
+      // (253-22's, behind the hoop: from its top down along it)
+      const d22 = meshes["Rear diagonal 253-22 " + side + ".stl"];
+      if (d22) {
+        const pts = pointsOf(d22);
+        let lo = Infinity, hi = -Infinity;
+        pts.forEach((q) => { lo = Math.min(lo, q.z); hi = Math.max(hi, q.z); });
+        const top = mean(pts.filter((q) => q.z > hi - 2)), bottom = mean(pts.filter((q) => q.z < lo + 2));
+        gusset("WRC27 gusset 253-22 tip " + side + ".stl", top, outward, unit(top, bottom));
+      }
+    });
   }
   // Called by app.js after every applyState/setMeshTransforms (it depends
   // on both); a missing/non-numeric answer means a vertical hoop. Capped
@@ -2159,7 +2546,7 @@
   function setMainHoopLean(degrees, twist) {
     const d = Number(degrees);
     onReady(() => {
-      leanDeg = Number.isFinite(d) ? Math.max(-25, Math.min(25, d)) : 0;
+      leanDeg = Number.isFinite(d) ? Math.max(-25, Math.min(25, d)) : null;
       twistDeg = Number(twist) || 0;
       applyMainHoopLean();
     });
@@ -3230,6 +3617,7 @@
     onReady(() => {
       const sizes = (spec && spec.sizes) || {}, variants = (spec && spec.doorVariant) || {}, designs = (spec && spec.designs) || {};
       gussetVariant = variants;
+      gussetSpec = { sizes, designs };
       let changed = false;
       const replace = (mesh, positions) => {
         mesh.userData.basePositions = positions;
@@ -3254,6 +3642,34 @@
         if (positions.length !== mesh.geometry.attributes.position.array.length) return;
         mesh.userData.genKey = key;
         replace(mesh, positions);
+      });
+      // The roof corner gussets (CAD plates, about a tube thick -- a taco):
+      // a single plate is drawn thin, about the plate's middle.
+      ["front left", "front right", "rear left", "rear right"].map((c) => "Roof corner gusset " + c + ".stl").forEach((file) => {
+        const mesh = meshes[file];
+        if (!mesh || !mesh.userData.rawPositions) return;
+        const key = designs[file] === "taco" ? "taco" : "single_plate";
+        if ((mesh.userData.cornerKey || "taco") === key) return;
+        mesh.userData.cornerKey = key;
+        const raw = mesh.userData.rawPositions, dz = mesh.position.z;
+        const p = (i) => new THREE.Vector3(raw[i], raw[i + 1], raw[i + 2] + dz);
+        // (its faces' normal: the biggest triangle's -- a face)
+        let n = null, best = 0;
+        for (let i = 0; i < raw.length; i += 9) {
+          const c = new THREE.Vector3().crossVectors(p(i + 3).sub(p(i)), p(i + 6).sub(p(i)));
+          if (c.length() > best) { best = c.length(); n = c.normalize(); }
+        }
+        if (!n) return;
+        let lo = Infinity, hi = -Infinity;
+        for (let i = 0; i < raw.length; i += 3) { const d = p(i).dot(n); lo = Math.min(lo, d); hi = Math.max(hi, d); }
+        const mid = (lo + hi) / 2, f = key === "taco" ? 1 : Math.min(1, 0.9 / Math.max(0.01, hi - lo));
+        const out = new Float32Array(raw.length);
+        for (let i = 0; i < raw.length; i += 3) {
+          const q = p(i), d = q.dot(n);
+          q.addScaledVector(n, (mid + (d - mid) * f) - d);
+          out[i] = q.x; out[i + 1] = q.y; out[i + 2] = q.z - dz;
+        }
+        replace(mesh, out);
       });
       Object.keys(GUSSET_DATA.scaled).forEach((file) => {
         const mesh = meshes[file];

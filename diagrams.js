@@ -180,7 +180,7 @@
   // in style.css).
   // Bumped by tools/choice-images.mjs each time it redraws the pictures, so
   // browsers fetch the new ones instead of their cached copies.
-  const IMG_V = 17;
+  const IMG_V = 18;
   const wrapImg = (src) => `<img src="images/${src}?v=${IMG_V}" alt="" class="diagram-icon diagram-icon-photo">`;
 
   // ---- Base structure layout (253-1/253-2/253-3/half rollcage) -- real
@@ -229,6 +229,8 @@
 
   // ---- A-pillar reinforcement (253-15) ----
   D["253-15"] = wrapImg("253-15.jpg");
+  // 253-33: the 3D model, each option (tools/choice-images.mjs).
+  ["left", "right", "both", "none"].forEach((o) => { D["253-33-" + o] = wrapImg("253-33_" + o + ".png"); });
 
   // ---- Sill bar ----
   D["sillbar"] = wrap(

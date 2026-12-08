@@ -3270,7 +3270,7 @@
   // pre-rendered template thumbnails then count as stale until they're
   // rebuilt, and pictures' "Selected parts" snapshots are redrawn (see
   // refreshPartsShots).
-  const MODEL_LOOK_REV = 4;
+  const MODEL_LOOK_REV = 5;
   // What a template's thumbnail was drawn from: a hash of its design.
   function templateThumbKey(t) {
     const s = MODEL_LOOK_REV + JSON.stringify([t.vehicle, t.pathId, t.answers]);
@@ -4860,6 +4860,7 @@
     "lower_main_hoop_bar_present",
     "temple_bar_present",
     "windshield_reinforcement_present",
+    "front_pillar_reinforcement_present",
     "mounting_feet_design",
     "gusset_design",
   ]);
@@ -5028,13 +5029,13 @@
     {
       id: "door_bars_left",
       label: "Door bars — Left",
-      elementIds: ["door_bars_left", "a_pillar_reinforcement", "windshield_reinforcement_present"],
+      elementIds: ["door_bars_left", "a_pillar_reinforcement", "windshield_reinforcement_present", "front_pillar_reinforcement_present"],
       sillBar: "left",
     },
     {
       id: "door_bars_right",
       label: "Door bars — Right",
-      elementIds: ["door_bars_right", "a_pillar_reinforcement", "windshield_reinforcement_present"],
+      elementIds: ["door_bars_right", "a_pillar_reinforcement", "windshield_reinforcement_present", "front_pillar_reinforcement_present"],
       sillBar: "right",
     },
     // Optional bars rarely sit in a close-up of one of the areas above (a
@@ -5047,7 +5048,7 @@
       limit: 8,
       gussets: true,
       elementIds: ["dash_bar_present", "harness_bar_present", "lower_main_hoop_bar_present", "rear_transversal_present", "rear_lower_x_present",
-        "rear_lateral_reinforcement_present", "anti_intrusion_present", "temple_bar_present", "windshield_reinforcement_present"],
+        "rear_lateral_reinforcement_present", "anti_intrusion_present", "temple_bar_present", "windshield_reinforcement_present", "front_pillar_reinforcement_present"],
     },
     // One photo per mounting foot (6 at most), each tagged with that foot's
     // design -- its row in the mounting feet table (see FOOT_TAG_PREFIX).
@@ -7124,7 +7125,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             if (elm.id === "main_structure_layout" && opt.id === "half-rollcage") {
               [
                 "roof_bars", "door_bars_left", "door_bars_right", "dash_bar_present",
-                "a_pillar_reinforcement", "anti_intrusion_present", "temple_bar_present", "windshield_reinforcement_present",
+                "a_pillar_reinforcement", "anti_intrusion_present", "temple_bar_present", "windshield_reinforcement_present", "front_pillar_reinforcement_present",
               ].forEach((id) => setAnswer(id, { value: "" }));
               ["front_left", "front_right", "rear_left", "rear_right"].forEach((row) => setAnswer("roof_corner_gussets__" + row + "__present", { value: "" }));
             }
@@ -8023,6 +8024,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     lower_main_hoop_bar_present: optionalBarSafetyTier,
     temple_bar_present: optionalBarSafetyTier,
     windshield_reinforcement_present: optionalBarSafetyTier,
+    front_pillar_reinforcement_present: optionalBarSafetyTier,
   };
 
   // The body a cage's Frog Safety score is measured against: one whose rules
@@ -8946,7 +8948,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     roofBar: "#ff7f0e", backstayDiag: "#17becf", mainDiag: "#e377c2", doorBar: "#bcbd22",
     aPillar: "#ffdd00", sill: "#8c564b", harnessBar: "#c9a227",
     rearLateral: "#4dd0e1", rearTransversal: "#ff5252", dashBar: "#7986cb", oemDashBar: "#9aa4b8", transverseBars: "#ffd54f",
-    rearLowerX: "#b565d8", antiIntrusion: "#ff9e4a", templeBar: "#5ec9a3", windshieldReinforcement: "#ef6ba0",
+    rearLowerX: "#b565d8", antiIntrusion: "#ff9e4a", templeBar: "#5ec9a3", windshieldReinforcement: "#ef6ba0", frontPillarBar: "#8fd14f",
     lowerMainHoopBar: "#8ecae6",
     // Bright, unmistakably-different-from-anything-else highlight -- used
     // both for a checked (not yet applied) AI suggestion and for a part
@@ -9052,6 +9054,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     { row: "a_pillar_2pc_right_upper_rear", file: "253-15 gusset right upper rear.stl" },
     { row: "a_pillar_2pc_right_lower_front", file: "253-15 gusset right lower front.stl" },
     { row: "a_pillar_2pc_right_lower_rear", file: "253-15 gusset right lower rear.stl" },
+    // 253-15's optional top gusset (drawn by cage_view.js).
+    { row: "a_pillar_top_left", file: "253-15 gusset top left.stl" },
+    { row: "a_pillar_top_right", file: "253-15 gusset top right.stl" },
     // 253-14's optional gussets at each V bar's front end.
     ...["left", "right"].flatMap((side) => ["transverse", "lateral"].map((to) => ({ row: "roof_14_" + to + "_" + side, file: "253-14 gusset " + to + " " + side + ".stl" }))),
   ];
@@ -9086,6 +9091,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     return [cap + " door bar upper 253-9 " + tag + ".stl", cap + " door bar lower 253-9 " + tag + ".stl"];
   }
   const ALL_DOOR_9BENT_FILES = ["left", "right"].flatMap((side) => door9BentFiles(side, "1").concat(door9BentFiles(side, "2")));
+  // (how one's built: "taco", else a single plate)
+  function roofCornerDesign(row) { return getAnswer("roof_corner_gussets__" + row + "__design").value === "taco" ? "taco" : "single_plate"; }
   const ROOF_CORNER_GUSSET_FILE_TO_ROW = new Map(ROOF_CORNER_GUSSET_LOCATIONS.map((l) => [l.file, l.row]));
   // Verified against each file's own geometry (top/bottom Y at Z=99.89/Z=0,
   // cross-checked against "Foot main rollbar left/right.stl": low Y = left,
@@ -9454,6 +9461,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // the gusset is drawn in the tube's place, in the same color.
     temple_bar_present: (v) => sideFilesRule(v, ...temple31Files(), CAGE_COLOR.templeBar),
     windshield_reinforcement_present: (v) => sideFilesRule(v, ...windshield31Files(), CAGE_COLOR.windshieldReinforcement),
+    // 253-33 (drawn by cage_view.js: from each front lateral's bend to 253-15) -- only with a 253-15.
+    front_pillar_reinforcement_present: (v) => (getAnswer("a_pillar_reinforcement").value === "none" ? null : sideFilesRule(v, "253-33 left.stl", "253-33 right.stl", CAGE_COLOR.frontPillarBar)),
 
     // a_pillar_reinforcement itself is handled separately, below the main
     // per-element loop -- continuous vs 2-bar are mutually exclusive
@@ -9564,6 +9573,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     "Dash bar 253-29.stl": "dash_bar",
     "253-30 lower main hoop bar.stl": "lower_main_hoop_bar",
     "253-31 temple bar left.stl": "temple_bar_left", "253-31 temple bar right.stl": "temple_bar_right",
+    "253-33 left.stl": "front_pillar_reinforcement_left", "253-33 right.stl": "front_pillar_reinforcement_right",
     "253-31 windshield left.stl": "windshield_reinforcement_left", "253-31 windshield right.stl": "windshield_reinforcement_right",
   };
   function harnessBarTubeRow() {
@@ -9749,6 +9759,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (TRANSVERSE_BAR_FILES.includes(file)) return file === continuousTransverseFile() ? "transverse_x_continuous" : "transverse_x_other";
     if (DOOR_BAR_DYNAMIC_FILES.indexOf(file) !== -1) return doorBarFileTubeRow(file);
     if (ROOF_BAR_DYNAMIC_FILES.indexOf(file) !== -1) return roofBarFileTubeRow(file);
+    // (the WRC27 cage's: its middle hoop a main rollbar; its roof bars 253-14's, by side)
+    if (file === WRC27_HOOP_FILE) return "main_rollbar";
+    const wrc = /^WRC27 .* (left|right)\.stl$/.exec(file);
+    if (wrc) return roofBarFileTubeRow("Roof bar 253-14 " + wrc[1] + ".stl");
     return FILE_TO_TUBE_ROW[file] || null;
   }
   function specColor(row) {
@@ -10134,6 +10148,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (file === "253-31 temple bar right.stl") return { rowIds: ["right_top", "right_bottom"], weldElementId: "temple_bar_detail", distElementId: null };
     if (file === "253-31 windshield left.stl") return { rowIds: ["left_bottom", "left_top"], weldElementId: "windshield_reinforcement_detail", distElementId: null };
     if (file === "253-31 windshield right.stl") return { rowIds: ["right_top", "right_bottom"], weldElementId: "windshield_reinforcement_detail", distElementId: null };
+    // 253-33: X dominant, its low-X end on the front lateral.
+    if (file === "253-33 left.stl") return { rowIds: ["left_lateral", "left_253_15"], weldElementId: "front_pillar_reinforcement_detail", distElementId: null };
+    if (file === "253-33 right.stl") return { rowIds: ["right_lateral", "right_253_15"], weldElementId: "front_pillar_reinforcement_detail", distElementId: null };
     // distRowIds is always just the 2 real junctions (top = transverse
     // member, bottom = front foot) -- windshield_distances has no concept
     // of the 1-piece/2-piece build's own center crossing point (that's a
@@ -10237,6 +10254,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       "253-26,27 harness bar.stl", "253-18.stl",
       "253-31 temple bar left.stl", "253-31 temple bar right.stl",
       "253-31 windshield left.stl", "253-31 windshield right.stl",
+      "253-33 left.stl", "253-33 right.stl",
     ], TACO_31.temple, TACO_31.windshield, APILLAR_FILES, APILLAR_2PIECE_FILES);
     ["left", "right"].forEach((side) => {
       ALL_DOOR_BAR_VALS.forEach((v) => {
@@ -10475,9 +10493,22 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const rows = gussetDesignRows(path);
     return GUSSET_LOCATIONS.filter(({ row }) => gussetDesign(rows, row) === "taco").map(({ file }) => file)
       // 253-31 tacos too, unless their row says there's no hole.
-      .concat(gussets31().filter(({ row, build }) => build === "taco" && getAnswer("reinforcement_31_gussets__" + row + "__hole_diameter").value !== "none").map(({ file }) => file));
+      .concat(gussets31().filter(({ row, build }) => build === "taco" && getAnswer("reinforcement_31_gussets__" + row + "__hole_diameter").value !== "none").map(({ file }) => file))
+      // (a taco roof corner gusset)
+      .concat(ROOF_CORNER_GUSSET_LOCATIONS.filter(({ row }) => roofCornerDesign(row) === "taco").map(({ file }) => file));
   }
   const HALO_FILES = ["Halo left.stl", "Halo right.stl", "Halo pillar left.stl", "Halo pillar right.stl"];
+  // The WRC27 cage (a template's own design, with no question of its own:
+  // the answer "wrc27_cage"): a middle hoop leaning forward across the
+  // roof, 253-14 cut in half bars on each side of it, and a V from it to
+  // the windshield bar's middle -- drawn by cage_view.js (updateWrc27).
+  const WRC27_HOOP_FILE = "WRC27 middle hoop.stl";
+  const WRC27_ROOF_FILES = ["left", "right"].flatMap((s) => ["WRC27 253-14 front " + s + ".stl", "WRC27 253-14 rear " + s + ".stl", "WRC27 front V " + s + ".stl"]);
+  // (and its own: the middle hoop's foot plates, and its gussets -- tacos)
+  const WRC27_FOOT_FILES = ["Foot WRC27 middle hoop left.stl", "Foot WRC27 middle hoop right.stl"];
+  const WRC27_GUSSET_FILES = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing front", "crossing rear", "front V tip", "253-14 tip", "253-22 tip"]
+    .map((k) => "WRC27 gusset " + k + " " + s + ".stl"));
+  function isWrc27Cage() { return getAnswer("wrc27_cage").value === "yes"; }
   function computeCageColors() {
     const colors = {};
     const owner = {};
@@ -10495,6 +10526,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // A halo cage: its parts in place of the front laterals (they'd sit right
     // over each other); any other cage, the laterals.
     (getAnswer("main_structure_layout").value === "halo" ? ["Front left lateral.stl", "Front right lateral.stl"] : HALO_FILES).forEach((f) => { colors[f] = "hidden"; });
+    // (the WRC27 cage's parts: only on it -- see below)
+    [WRC27_HOOP_FILE].concat(WRC27_ROOF_FILES, WRC27_FOOT_FILES, WRC27_GUSSET_FILES).forEach((f) => { colors[f] = "hidden"; });
 
     // Driver/Codriver mannequins -- not tied to any checklist answer, so
     // resolved independently of everything below. The driver is always
@@ -10695,7 +10728,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // choice) -- see ROOF_CORNER_GUSSET_LOCATIONS.
     ROOF_CORNER_GUSSET_LOCATIONS.forEach(({ row, file }) => {
       if (getAnswer("roof_corner_gussets__" + row + "__present").value === "yes") {
-        colors[file] = CAGE_COLOR.gussetSinglePlate;
+        colors[file] = roofCornerDesign(row) === "taco" ? CAGE_COLOR.gussetTaco : CAGE_COLOR.gussetSinglePlate;
         owner[file] = "roof_corner_gussets";
       }
     });
@@ -10836,6 +10869,19 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         if (DRIVER_FILES.indexOf(file) !== -1 || CODRIVER_FILES.indexOf(file) !== -1) return;
         if (!keep.has(file)) colors[file] = "hidden";
       });
+    }
+    // The WRC27 cage: its middle hoop, and 253-14 as its 4 half bars (in
+    // place of the 2 whole ones) with the front V.
+    if (isWrc27Cage()) {
+      colors[WRC27_HOOP_FILE] = CAGE_COLOR.main;
+      owner[WRC27_HOOP_FILE] = "main_structure_layout";
+      WRC27_FOOT_FILES.forEach((f) => { colors[f] = CAGE_COLOR.foot; owner[f] = "mounting_feet_design"; });
+      // (253-22's tip gussets with a 253-22)
+      WRC27_GUSSET_FILES.filter((f) => !/253-22/.test(f) || getAnswer("backstay_diagonals").value === "253-22").forEach((f) => { colors[f] = CAGE_COLOR.gussetTaco; });
+      if (getAnswer("roof_bars").value === "253-14") {
+        ["Roof bar 253-14 left.stl", "Roof bar 253-14 right.stl"].forEach((f) => { colors[f] = "hidden"; });
+        WRC27_ROOF_FILES.forEach((f) => { colors[f] = CAGE_COLOR.roofBar; owner[f] = "roof_bars"; });
+      }
     }
 
     CAGE_FILE_OWNER = owner;
@@ -11319,6 +11365,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     "253-31 temple bar right.stl": { elementId: "temple_bar_present", kind: "side", side: "right", other: "left" },
     "253-31 windshield left.stl": { elementId: "windshield_reinforcement_present", kind: "side", side: "left", other: "right" },
     "253-31 windshield right.stl": { elementId: "windshield_reinforcement_present", kind: "side", side: "right", other: "left" },
+    "253-33 left.stl": { elementId: "front_pillar_reinforcement_present", kind: "side", side: "left", other: "right" },
+    "253-33 right.stl": { elementId: "front_pillar_reinforcement_present", kind: "side", side: "right", other: "left" },
     "253-26,27 harness bar.stl": { elementId: "harness_bar_present", kind: "exclusive", value: "253-26-27" },
     "253-28,66 rear harness bar.stl": { elementId: "harness_bar_present", kind: "exclusive", value: "253-28-66" },
     "253-17 left upper.stl": { elementId: "rear_lateral_reinforcement_present", kind: "side", side: "upper", other: "lower" },
@@ -11730,7 +11778,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // weight's), scale, animate, kept: { key, deflection, maxUtil } }.
   // FIA's minimum sizes, for a tube whose size isn't entered yet (Part 2).
   const LOAD_TEST_DEFAULT_SIZE = { primary: { D: 45, t: 2.5 }, secondary: { D: 38, t: 2.5 } };
-  const LOAD_TEST_MAIN_STRUCTURE = /^(Main rollbar|Front (left|right) lateral|Halo |(Left|Right) backstay|Transverse member)/;
+  const LOAD_TEST_MAIN_STRUCTURE = /^(Main rollbar|Front (left|right) lateral|Halo |(Left|Right) backstay|Transverse member|WRC27 middle hoop)/;
   const LOAD_TEST_FILES = {
     mainHoop: (file) => /^Main rollbar/.test(file),
     frontHoop: (file) => /^Front (left|right) lateral|^Halo (pillar )?(left|right)/.test(file),
@@ -11799,10 +11847,16 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     delete s.force; delete s.toFailure;
     return JSON.stringify(s);
   }
-  function loadTestIsSelected(id) { return loadTestStored(LOAD_TEST_SELECTION_KEY, {})[id] !== false; }
+  // (A test not picked either way yet: selected -- except the WRC27 crash
+  // scenarios, added later, which wait to be selected.)
+  const loadTestOffByDefault = (id) => /"kind":"wrc_/.test(id);
+  function loadTestIsSelected(id) {
+    const v = loadTestStored(LOAD_TEST_SELECTION_KEY, {})[id];
+    return v === undefined ? !loadTestOffByDefault(id) : v !== false;
+  }
   function loadTestSetSelected(ids, on) {
     const sel = loadTestStored(LOAD_TEST_SELECTION_KEY, {});
-    ids.forEach((id) => { if (on) delete sel[id]; else sel[id] = false; });
+    ids.forEach((id) => { if (on) { if (loadTestOffByDefault(id)) sel[id] = true; else delete sel[id]; } else sel[id] = false; });
     loadTestStore(LOAD_TEST_SELECTION_KEY, sel);
   }
   // Saves the custom test being edited (as a new one, or over the one it came from).
@@ -11935,6 +11989,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       return { kind: "side_impact", side: lt.side };
     }
     if (lt.group === "a_pillar") return { kind: "a_pillar", side: lt.side };
+    if (lt.group === "wrc") return { kind: lt.wrcKind, side: lt.side || "left" };
     const from = lt.from === "bottom" ? "bottom" : /^main_hoop/.test(lt.foot) ? "side" : lt.from;
     return { kind: "foot", foot: lt.foot, from };
   }
@@ -12392,6 +12447,16 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       })();
     }, 0));
   }
+  // The FIA's own static load tests: their article in its homologation
+  // regulations for safety cages, linked (a span, or null for another test).
+  var FIA_SAFETY_CAGE_REGS_URL = "https://www.motorsport.co.za/wp-content/uploads/2026/06/Art-1.10_2026-FIA-Homologation-Regulations-For-Safety-Cages_27.03.2026.pdf";
+  var LOAD_TEST_FIA_ARTICLE = { main_vertical: "2.2.1", front_corner: "2.2.2", main_side: "2.2.3" };
+  function loadTestArticleLink(kind, before) {
+    const art = LOAD_TEST_FIA_ARTICLE[kind];
+    if (!art) return null;
+    return el("span", { class: "load-test-fia-art" }, [before || "", el("a", { href: FIA_SAFETY_CAGE_REGS_URL, target: "_blank", rel: "noopener",
+      title: "FIA 2026 Homologation Regulations for Safety Cages, Art. " + art, onclick: (e) => e.stopPropagation() }, ["FIA Art. " + art])]);
+  }
   function loadTestDescription(spec, w) {
     const side = spec.side === "right" ? "right" : "left";
     const foot = (LOAD_TEST_FEET.find(([id]) => id === spec.foot) || [null, ""])[1].toLowerCase();
@@ -12399,7 +12464,13 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     switch (spec.kind) {
       case "main_vertical": return "7.5 × " + w + " daN pushed straight down across the whole top of the main hoop by a rigid plate as wide as the hoop: the FIA's main rollbar test.";
       case "main_corner": return "3.5 × " + w + " daN on the main hoop's top " + side + " corner, through a 450 × 250 mm plate tilted 5° to the rear and 25° outward: the FIA's front rollbar test, on the main hoop.";
-      case "main_side": return "3.5 × " + w + " daN pushed in on the main hoop's " + side + " upright, 550 mm above its foot: the FIA's side load test (for cages built for racing without a codriver).";
+      case "main_side": return "3.5 × " + w + " daN pushed in on the main hoop's " + side + " upright, 550 mm above its foot, by a 450 × 250 mm plate: the FIA's side load test.";
+      case "wrc_side_cog": return "3.5 × " + w + " daN pushed in on the " + side + " side by a 10\" (254 mm) pole, upright, where the door bars cross -- the door bars first, then whatever it reaches further in, up to the roof rail. Modeled on the FIA's side impact at the centre of gravity (a pole at 45 km/h) for the WRC27 cars.";
+      case "wrc_side_main": return "3.5 × " + w + " daN pushed in on the " + side + " side by a 10\" (254 mm) pole, upright, at the main hoop's upright, from its foot to the roof rail. Modeled on the FIA's side impact at the main rollbar (a pole at 45 km/h) for the WRC27 cars.";
+      case "wrc_roof_main": return "3.5 × " + w + " daN on the main hoop's top " + side + " corner, pushed down and in at 45° by a 450 × 250 mm plate (its long side along the car), as the roof lands in a rollover. Modeled on the FIA's roof impact at the main rollbar for the WRC27 cars.";
+      case "wrc_roof_front": return "3.5 × " + w + " daN on the front hoop's top " + side + " corner, above the A-pillar in front of the crew, pushed down and in at 45° by a 450 × 250 mm plate (its long side along the car), as the roof lands in a rollover. Modeled on the FIA's roof impact at the lateral rollbar for the WRC27 cars.";
+      case "wrc_frontal": return "3.5 × " + w + " daN pushing both front feet -- and the strut towers, where a 253-25 or the transverse dash bars reach them -- toward the rear together, as the front bulkhead is pushed in; the main hoop and backstay feet fixed. Modeled on the FIA's frontal impact for the WRC27 cars.";
+      case "wrc_rear": return "3.5 × " + w + " daN pushing both backstay feet toward the front together, as the rear of the car is pushed in; the front and main hoop feet fixed. Modeled on the FIA's rear impact for the WRC27 cars.";
       case "front_vertical": return "7.5 × " + w + " daN pushed straight down across the whole top of the front hoop by a rigid plate as wide as the hoop: the FIA's main rollbar test, on the front hoop.";
       case "front_corner": return "3.5 × " + w + " daN on the front hoop's top " + side + " corner, through a 450 × 250 mm plate tilted 5° forward and 25° outward: the FIA's front rollbar test.";
       case "main_corner_down": return "3.5 × " + w + " daN pushed straight down on the main hoop's top " + side + " corner by a flat 450 × 250 mm plate, its long side along the car.";
@@ -12538,6 +12609,14 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       froms.push(["bottom", "from the bottom"]);
       froms.forEach(([f, F]) => add("Feet", name, F, { kind: "foot", foot, from: f }));
     });
+    // Modeled on the FIA's dynamic crash tests for the WRC27 cars (see stress.js TESTS).
+    const wrc = "WRC27 crash scenarios";
+    sides.forEach(([s, S]) => add(wrc, "Side impact, pole at the centre of gravity", S, { kind: "wrc_side_cog", side: s }));
+    sides.forEach(([s, S]) => add(wrc, "Side impact, pole at the main rollbar", S, { kind: "wrc_side_main", side: s }));
+    sides.forEach(([s, S]) => add(wrc, "Roof impact at the main rollbar", S, { kind: "wrc_roof_main", side: s }));
+    sides.forEach(([s, S]) => add(wrc, "Roof impact at the lateral rollbar", S, { kind: "wrc_roof_front", side: s }));
+    add(wrc, "Frontal impact", "", { kind: "wrc_frontal", side: "left" });
+    add(wrc, "Rear impact", "", { kind: "wrc_rear", side: "left" });
     return tests;
   }
   // Where to look from for a test's picture (model axes: x to the rear, y
@@ -12638,6 +12717,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (/^(main|front)_center(_front|_rear)?$/.test(k)) return { group: k.split("_")[0], load: "center", centerPush: k.split("_")[2] || "down", side: spec.side };
     if (/^(main|front)_(vertical|center|side)$/.test(k) && k !== "main_side") { const [g, l] = k.split("_"); return { group: g, load: l, side: spec.side }; }
     if (k === "a_pillar") return { group: "a_pillar", side: spec.side };
+    if (/^wrc_/.test(k)) return { group: "wrc", wrcKind: k, side: spec.side };
     if (k === "strut") return { group: "strut", side: spec.side, strutFrom: spec.from };
     if (k === "main_side") return { group: "side_impact", impact: "main", side: spec.side };
     if (k === "side_impact") return { group: "side_impact", impact: "door", side: spec.side };
@@ -12895,7 +12975,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             el("input", { type: "checkbox", checked: loadTestIsSelected(t.id),
               onchange: (e) => { if (e.target.checked) { clearTimeout(loadTestHoverTimer); loadTestHover = { spec: t.spec, name: t.where + " -- " + t.load + (t.label ? ", " + t.label : "") }; } pick([t.id], e.target.checked); } }),
             el("span", { class: "load-test-all-num" }, [t.num]),
-            el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : "")]),
+            el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : ""), loadTestArticleLink(t.spec.kind, " ")]),
             t.custom ? el("span", { class: "load-test-library-actions" }, [
               el("button", { class: "btn small secondary", title: "Open it to change it",
                 onclick: (e) => { e.preventDefault(); Object.assign(state.loadTest, { mode: "one", group: "custom", custom: Object.assign({}, t.custom.custom, { id: t.custom.id }), customName: t.custom.name }); render(); } }, ["Edit"]),
@@ -12961,7 +13041,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             done.length < g.tests.length ? el("span", { class: "load-test-muted" }, [" (" + (g.tests.length - done.length) + " to run)"]) : null]),
           ...g.tests.filter((t) => !focus || t === focus).map((t, k) => {
             const running = busy && busy.tests[busy.i] === t;
-            const name = el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : "")]);
+            const name = el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : ""), loadTestArticleLink(t.spec.kind, " ")]);
             if (!t.r || (two && !t.kr)) return el("div", { class: "load-test-all-item" + (running ? " running" : " pending") + (two ? " two" : "") }, [
               el("span", { class: "load-test-all-num" }, [t.num]), name,
               el("span", { class: "load-test-all-head" }, [running ? "Running…" : ""]), el("span", {}),
@@ -13377,6 +13457,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       el("a", { href: "mailto:info@frogracing.us?subject=" + encodeURIComponent("Load test simulations review") }, ["info@frogracing.us"]), ".",
     ]));
     panel.appendChild(el("p", { class: "safety-score-disclaimer load-test-disclaimer" }, ["Disclaimer: these load tests are for illustration only. They're a simplified model of the cage as drawn, to compare designs -- not real simulations or load tests. They don't certify a cage, and they don't predict how it behaves in a crash."]));
+    panel.appendChild(el("p", { class: "load-test-muted load-test-fia-ref" }, ["The FIA's own static load tests are defined in the ",
+      el("a", { href: FIA_SAFETY_CAGE_REGS_URL, target: "_blank", rel: "noopener" }, ["FIA 2026 Homologation Regulations for Safety Cages (27.03.2026)"]),
+      ", Art. 2.2: the main rollbar (Art. 2.2.1), front rollbar (Art. 2.2.2) and side load (Art. 2.2.3) tests. The WRC27 crash scenarios are modeled on the FIA's dynamic crash tests for the next World Rally cars."]));
     // 3 options: run 1 simulation (picked below, or a custom one), the test
     // library (the tests selected there run, listed by "Where", one clicked
     // shown on the model), or the PDF report of the selected tests.
@@ -13480,7 +13563,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       ])]);
       // What the test is, right under its force.
       rows.push([null, el("p", { class: "load-test-what" }, [(lt.toFailure ? "Pushed until the cage gives way (up to 200 mm), on the same place: " : "") + loadTestDescription(spec, w) + " (w = car weight in kg + 150 kg.) " +
-        (test.fia ? "FIA limit: " + test.limit + " mm under load, and no breakage." : "Not an FIA test: " + test.limit + " mm, the FIA's limit for its own tests, as a reference.")])]);
+        (test.fia ? "FIA limit: " + test.limit + " mm under load, and no breakage." : "Not an FIA test: " + test.limit + " mm, the FIA's limit for its own tests, as a reference."),
+        loadTestArticleLink(spec.kind, " "),
+        test.wrc ? " The FIA's crash tests are dynamic -- the car moving into a pole or an impactor, judged on intrusion and energy absorbed: this is a static push on the same place, to compare designs." : ""])]);
     }
     // Car weight, in kg or lb (the force follows it).
     const unit = lt.weightUnit === "lb" ? "lb" : "kg";
@@ -14161,6 +14246,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const size = gussetModelSize("gusset_dimensions", row, "length");
       if (size) sizes[file] = size;
     });
+    // Roof corner gussets: a taco, or a single plate (cage_view.js thins the CAD part).
+    ROOF_CORNER_GUSSET_LOCATIONS.forEach(({ row, file }) => { designs[file] = roofCornerDesign(row); });
     // 253-31 gussets: their build, and each leg as entered.
     gussets31().forEach(({ file, row, build }) => {
       designs[file] = build;

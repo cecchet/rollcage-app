@@ -120,6 +120,8 @@ const SETS = [
     prefix: "253-31-windshield_", ghost: BASE.concat(ONE.left, ONE.right), color: "#ef6ba0", orbit: [Math.PI, 0.6], // from the front and above
     options: side("253-31 windshield left.stl", "253-31 windshield right.stl"),
   },
+  // 253-33: the short bar from each front lateral's bend square to 253-15, from the front left.
+  { prefix: "253-33_", ghost: BASE.concat(ONE.left, ONE.right), color: "#8fd14f", orbit: FRONT, options: side("253-33 left.stl", "253-33 right.stl") },
   // 253-31 built as a tube or as a taco gusset, both sides, same views.
   {
     prefix: "253-31-temple-form_", ghost: BASE, color: "#5ec9a3", orbit: [-2.47, 1.625],

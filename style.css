@@ -1508,3 +1508,7 @@ img.gusset-loc-shot { cursor: zoom-in; }
 /* Export video (Part 9): a small video camera before its label. */
 .load-test-video { display: inline-flex; align-items: center; gap: 5px; }
 .load-test-video-icon { width: 1.15em; height: 1.15em; fill: currentColor; flex: none; }
+/* Part 9: the FIA's own tests' article in its safety cage regulations, linked. */
+.load-test-fia-art { font-size: 0.85em; white-space: nowrap; }
+.load-test-fia-art a { color: var(--accent); }
+.load-test-fia-ref { margin: 4px 0 8px; }

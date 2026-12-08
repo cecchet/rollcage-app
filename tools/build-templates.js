@@ -61,6 +61,36 @@ const TEMPLATES = [
   // build-cttc-samples.js) -- the sample car's own vehicle details (an Audi
   // RS4) are left out; its measurements stay.
   { group: "design", id: "rally-cage-double-v", file: "Rally cage 1.json", name: "FIA Article 253 App J cage", dropAnswers: NO_CAR },
+  // The WRC27 cage: the FIA Article 253 cage above with 253-9's 2 bend bars
+  // (2 bends each), a vertical middle hoop on feet of its own, its top
+  // crossing 253-14's V at its middle (253-14 cut in half bars there), a V
+  // from it to the windshield bar's middle, gussets where it meets the
+  // laterals and 253-14 and at the V's tips, the 4 roof corner gussets, and
+  // 253-30 and 253-33; the main hoop leaning 10 degrees back. The middle hoop, the
+  // front V and their gussets have no question of their own -- "wrc27_cage"
+  // (see isWrc27Cage in app.js).
+  { group: "design", id: "wrc27", file: "Rally cage 1.json", name: "WRC27 style cage", dropAnswers: NO_CAR,
+    subtitle: "The FIA Article 253 cage with a middle hoop across the roof, a front roof V and 253-9's 2 bend bars -- to compare with it in Part 9",
+    setAnswers: {
+      wrc27_cage: "yes",
+      main_hoop_lean_angle: "-10",
+      door_bars_left: { value: "253-9-bent-2", extra: { sill_bar: "yes" } },
+      door_bars_right: { value: "253-9-bent-2", extra: { sill_bar: "yes" } },
+      gusset_design__door_bend_left__design: "bend_straight",
+      gusset_design__door_bend_right__design: "bend_straight",
+      lower_main_hoop_bar_present: "yes",
+      roof_corner_gussets__front_left__present: "yes",
+      roof_corner_gussets__front_right__present: "yes",
+      roof_corner_gussets__rear_left__present: "yes",
+      roof_corner_gussets__rear_right__present: "yes",
+      ...Object.fromEntries(["front_left", "front_right", "rear_left", "rear_right"].map((c) => ["roof_corner_gussets__" + c + "__design", "taco"])),
+      gusset_design__a_pillar_top_left__design: "taco",
+      gusset_design__a_pillar_top_right__design: "taco",
+      front_pillar_reinforcement_present: "both",
+      // (every gusset a taco -- the lateral-to-A-pillar gusset, single plate only, aside)
+      gusset_design__roof_front__design: "taco",
+      gusset_design__roof_rear__design: "taco",
+    } },
   { group: "design", id: "road-racing-basic", file: "Road racing basic cage.json" },
   // The Datsun 240Z kit's cage (below) as a generic design: without the
   // kit's pictures or link, or the car's own details.
@@ -417,6 +447,11 @@ const out = TEMPLATES.map((t) => {
   });
   const answers = {};
   Object.entries(d.answers || {}).forEach(([k, v]) => { if (!DROPPED_ANSWERS.test(k) && !(t.dropAnswers || []).includes(k)) answers[k] = { ...v, photos: [] }; });
+  // (`setAnswers`: answers of the template's own -- a value, or { value, extra })
+  Object.entries(t.setAnswers || {}).forEach(([k, v]) => {
+    const o = v && typeof v === "object" ? v : { value: v };
+    answers[k] = { value: o.value, note: "", photos: [], extra: o.extra || (answers[k] && answers[k].extra) || {} };
+  });
   if (!t.ownTubeSpecs) {
     TUBE_ROWS.forEach((row) => {
       const k = "tubing_bar_classification__" + row + "__spec";

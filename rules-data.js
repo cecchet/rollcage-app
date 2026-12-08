@@ -1095,6 +1095,13 @@
         rows.push({ id: "a_pillar_2pc_" + side + "_" + pos, label: "253-15: Windshield pillar reinforcement 2-piece gusset - " + side + " " + pos.replace("_", " "), restrictOptionIds: ["taco"] });
       });
     });
+    // 253-15's top gusset: optional (on some homologated cages), in the
+    // narrow angle between 253-15 and the front lateral where they meet at
+    // the top -- "None" is a final answer, with no penalty.
+    ["left", "right"].forEach((side) => {
+      if (aPillarSideDesign(aPillarValue, side) === "none" || !aPillarValue || aPillarValue === "none") return;
+      rows.push({ id: "a_pillar_top_" + side, label: "253-15: Windshield pillar reinforcement to lateral gusset (top) - " + side, optional: true });
+    });
     // 253-14's V bars: optional gussets at each bar's front end, one to the
     // windscreen transverse member and one to the lateral -- "None" is a
     // final answer, with no penalty.
@@ -1163,6 +1170,7 @@
     "a_pillar_side_left", "a_pillar_side_right",
     "a_pillar_2pc_left_upper_front", "a_pillar_2pc_left_upper_rear", "a_pillar_2pc_left_lower_front", "a_pillar_2pc_left_lower_rear",
     "a_pillar_2pc_right_upper_front", "a_pillar_2pc_right_upper_rear", "a_pillar_2pc_right_lower_front", "a_pillar_2pc_right_lower_rear",
+    "a_pillar_top_left", "a_pillar_top_right",
   ]);
 
   // Maps a gusset_dimensions row to the tubing_bar_classification row id(s)
@@ -1204,6 +1212,9 @@
     if (gussetRowId === "a_pillar_side_right" || gussetRowId.indexOf("a_pillar_2pc_right") === 0) {
       return ["a_pillar_right"].concat(doorBarTubeRowsForSide(getAnswer("door_bars_right").value, "right").map((r) => r.id));
     }
+    // 253-15's top gusset: 253-15 and the front lateral.
+    if (gussetRowId === "a_pillar_top_left") return ["a_pillar_left", "front_laterals_left"];
+    if (gussetRowId === "a_pillar_top_right") return ["a_pillar_right", "front_laterals_right"];
     if (gussetRowId.indexOf("rear_lower_x_") === 0) {
       return rearLowerXTubeRows(getAnswer("rear_lower_x_present").value).map((r) => r.id);
     }
@@ -1369,6 +1380,9 @@
         }
         if (sidePicked("windshield_reinforcement_present") && build31(getAnswer, "windshield_reinforcement_present") === "tube") {
           sideRows(getAnswer("windshield_reinforcement_present").value).forEach((s) => rows.push({ id: "windshield_reinforcement_" + s.id, label: "253-31: Windshield reinforcement -- " + s.label }));
+        }
+        if (sidePicked("front_pillar_reinforcement_present") && getAnswer("a_pillar_reinforcement").value !== "none") {
+          sideRows(getAnswer("front_pillar_reinforcement_present").value).forEach((s) => rows.push({ id: "front_pillar_reinforcement_" + s.id, label: "253-33: Front pillar reinforcement -- " + s.label }));
         }
         return rows;
       },
@@ -1682,7 +1696,9 @@
           { id: "rear_right", label: "Rear right" },
         ].map((r) => (deficientRoof ? r : Object.assign({}, r, { softColumns: ["present"] })));
       },
-      columns: [{ key: "present", label: "Present", type: "boolean" }],
+      // (and how each is built: a single plate, or a taco -- optional, a single plate when not said)
+      columns: [{ key: "present", label: "Present", type: "boolean" },
+        { key: "design", label: "Design", type: "radio", optional: true, options: [{ id: "single_plate", label: "Single plate" }, { id: "taco", label: "Taco" }] }],
       visuallyVerifiable: true,
       hardFail: false,
     },
@@ -2588,6 +2604,42 @@
       showIf: { id: "windshield_reinforcement_present", in: ["left", "right", "both"] },
       evaluationType: "table",
       rows: (getAnswer) => sideTopBottomRows(getAnswer("windshield_reinforcement_present").value, "253-31 windshield reinforcement"),
+      columns: WELD_COLUMNS,
+      visuallyVerifiable: true, hardFail: false,
+    },
+    // 253-33: a short bar on each side between 253-15 and the front
+    // lateral, across where the lateral bends (253-15 furthest from it).
+    {
+      id: "front_pillar_reinforcement_present",
+      name: "Front pillar reinforcement (253-33)",
+      category: "Optional bars",
+      requirement: "recommended",
+      // (optional, like the windshield reinforcement: "None present" is a normal answer)
+      recommendedIf: () => false,
+      reference: "2024 Annexe J / Appendix J Article 253",
+      description: "A short bar on each side between the windscreen pillar reinforcement (253-15) and the front lateral rollbar, where the lateral bends into the windscreen pillar.",
+      // (only with 253-15 to brace it to)
+      showIf: [{ id: "main_structure_layout", notEquals: "half-rollcage" }, { id: "a_pillar_reinforcement", notEquals: "none" }],
+      evaluationType: "choice",
+      options: [
+        { id: "left", label: "Left only", diagram: "253-33-left", outcome: "pass" },
+        { id: "right", label: "Right only", diagram: "253-33-right", outcome: "pass" },
+        { id: "both", label: "Both sides", diagram: "253-33-both", outcome: "pass" },
+        { id: "none", label: "None present", diagram: "253-33-none", outcome: "fail" },
+      ],
+      visuallyVerifiable: true, hardFail: false,
+    },
+    {
+      id: "front_pillar_reinforcement_detail",
+      name: "253-33 front pillar reinforcement welds",
+      category: "Welds",
+      requirement: "recommended", reference: "", description: "Each bar's 2 ends: on the front lateral, and on 253-15.",
+      showIf: { id: "front_pillar_reinforcement_present", in: ["left", "right", "both"] },
+      evaluationType: "table",
+      rows: (getAnswer) => sideRows(getAnswer("front_pillar_reinforcement_present").value).flatMap((s) => [
+        { id: s.id + "_lateral", label: "253-33 " + s.label + " -- on the front lateral" },
+        { id: s.id + "_253_15", label: "253-33 " + s.label + " -- on 253-15" },
+      ]),
       columns: WELD_COLUMNS,
       visuallyVerifiable: true, hardFail: false,
     },

@@ -1770,6 +1770,17 @@
     strut: { factor: 3.5, limit: 50, fia: false },
     // (the user's own: its force from spec.factor or spec.daN -- see runTest)
     custom: { factor: 3.5, limit: 50, fia: false },
+    // Modeled on the FIA's dynamic crash tests for the next World Rally cars
+    // (WRC27: DEKRA, 2020-2025 -- a 10" pole at 45 km/h for the side
+    // impacts, the car on a trolley into an impactor for the roof ones): the
+    // same places and directions, as a static push at a reference load --
+    // not the crash itself (wrc: true).
+    wrc_side_cog: { factor: 3.5, limit: 50, fia: false, wrc: true },
+    wrc_side_main: { factor: 3.5, limit: 50, fia: false, wrc: true },
+    wrc_roof_main: { factor: 3.5, limit: 100, fia: false, wrc: true },
+    wrc_roof_front: { factor: 3.5, limit: 100, fia: false, wrc: true },
+    wrc_frontal: { factor: 3.5, limit: 50, fia: false, wrc: true },
+    wrc_rear: { factor: 3.5, limit: 50, fia: false, wrc: true },
   };
   const FEET = ["front_left", "front_right", "main_hoop_left", "main_hoop_right", "backstay_left", "backstay_right"];
   const deg = Math.PI / 180;
@@ -1902,7 +1913,8 @@
           const o = e.n1 === cur ? e.n2 : e.n1;
           if (seen.has(o)) return;
           const v = sub(nodes[o], nodes[cur]), L = len(v);
-          if (L < 1 || v[2] > -0.05 * L) return; // (down only)
+          // (down only -- but a short step (under 6 cm), a junction's nodes set a little apart, may be level)
+          if (L < 1 || (v[2] > -0.05 * L && L >= 60)) return;
           if (nodes[o][0] >= hoopFrontAt(nodes[o][2]) - 150) return; // (not toward the main hoop)
           const d = mul(v, 1 / L);
           // (The first step goes down and forward -- the pillar, not the roof rail.)
@@ -1917,8 +1929,8 @@
         if (step >= 40 && Math.hypot(best.d[0], best.d[1]) < 0.25 * Math.abs(best.d[2])) break;
         run.push(best.e);
         seen.add(best.o);
-        // (A step of a few mm -- a junction's node set a little off the tube's line -- neither sets the way on nor ends the run.)
-        if (step >= 40) prevDir = best.d;
+        // (A short step (under 6 cm) -- a junction's node set a little off the tube's line -- doesn't set the way on, nor (under 4 cm) end the run.)
+        if (step >= 60) prevDir = best.d;
         prevBar = best.e.bar; cur = best.o;
       }
       return run;
@@ -2061,8 +2073,9 @@
       if (!pillar.length) pillar = live;
       // (The pillar only: well ahead of the main hoop.)
       uprightPush(pillar.filter((n) => nodes[n][0] < hoopFront - 300));
-    } else if (spec.kind === "side_impact" || spec.kind === "tree") {
-      const tree = spec.kind === "tree";
+    } else if (spec.kind === "side_impact" || spec.kind === "tree" || spec.kind === "wrc_side_cog") {
+      // (wrc_side_cog: the tree as a 10" (254 mm) pole -- the FIA's side impact at the centre of gravity)
+      const tree = spec.kind !== "side_impact";
       const side = left ? "left" : "right";
       const fFront = frame.footNodes["front_" + side] || [], fMain = frame.footNodes["main_hoop_" + side] || [];
       if (!fFront.length || !fMain.length) return { error: "No door opening on this side: the cage has no front foot here." };
@@ -2099,7 +2112,66 @@
       const out = Math.max(...plane.map(outward));
       contacts = plane.filter((n) => outward(n) >= out - 40);
       pending = plane.filter((n) => outward(n) < out - 40 && out - outward(n) <= 250).map((n) => [n, out - outward(n)]);
-      stamp = { center: [xc, yMid - s * (out + R + 20), (zSill + zTop) / 2], a: [0, 0, 1], b: [1, 0, 0], halfA: (zTop - zSill) / 2 + 60, halfB: tree ? 60 : 50 };
+      stamp = { center: [xc, yMid - s * (out + R + 20), (zSill + zTop) / 2], a: [0, 0, 1], b: [1, 0, 0], halfA: (zTop - zSill) / 2 + 60, halfB: spec.kind === "wrc_side_cog" ? 127 : tree ? 60 : 50 };
+    } else if (spec.kind === "wrc_side_main") {
+      // A 10" (254 mm) pole, upright, where the main hoop's upright is on
+      // this side, from its foot up to the roof rail: on whatever sticks out
+      // furthest there, then on each tube further in as it reaches it.
+      const side = hoop.filter(onSide);
+      if (!side.length) return { error: "No main hoop on this side of the cage as drawn." };
+      const zFoot = Math.min(...side.map((n) => nodes[n][2]));
+      const upright = side.filter((n) => nodes[n][2] >= zFoot + 200 && nodes[n][2] <= zFoot + 900);
+      const xc = mean((upright.length ? upright : side).map((n) => nodes[n]))[0];
+      const near = (n) => Math.abs(nodes[n][0] - xc) <= 300;
+      const zTop = Math.max(...live.filter((n) => onSide(n) && near(n)).map((n) => nodes[n][2]));
+      const region = live.filter((n) => onSide(n) && near(n) && nodes[n][2] <= zTop + 50);
+      const inRegion = new Set(region);
+      splitAt(frame, (e) => inRegion.has(e.n1) && inRegion.has(e.n2), 0, xc, inRegion);
+      live = liveNodes();
+      const plane = [...inRegion].filter((n) => Math.abs(nodes[n][0] - xc) < 6 && nodes[n][2] >= zFoot - 30 && nodes[n][2] <= zTop + 30);
+      if (!plane.length) return { error: "No main hoop upright to push on, on the cage as drawn." };
+      dir = [0, s, 0];
+      const out = Math.max(...plane.map(outward));
+      contacts = plane.filter((n) => outward(n) >= out - 40);
+      pending = plane.filter((n) => outward(n) < out - 40 && out - outward(n) <= 250).map((n) => [n, out - outward(n)]);
+      stamp = { center: [xc, yMid - s * (out + R + 20), (zFoot + zTop) / 2], a: [0, 0, 1], b: [1, 0, 0], halfA: (zTop - zFoot) / 2 + 60, halfB: 127 };
+    } else if (spec.kind === "wrc_roof_main" || spec.kind === "wrc_roof_front") {
+      // The roof landing on this side's top corner, as the car rolls over:
+      // a 450 x 250 mm plate, its long side along the car, pushed down and
+      // in at 45 deg -- on the main hoop, or on the front (lateral) hoop in
+      // front of the driver, its A-pillar.
+      let c;
+      if (spec.kind === "wrc_roof_front") {
+        if (!hasFrontHoop) return { error: "This cage has no front hoop." };
+        c = frontCorner(left);
+      } else {
+        const side = hoop.filter(onSide);
+        side.sort((a, b) => (nodes[b][2] + 0.5 * outward(b)) - (nodes[a][2] + 0.5 * outward(a)));
+        c = side[0];
+      }
+      if (c == null) return { error: "No top corner on this side of the cage as drawn." };
+      dir = norm([0, s, -1]);
+      plateOn(nodes[c], [1, 0, 0], norm(cross(dir, [1, 0, 0])), 225, 125);
+    } else if (spec.kind === "wrc_frontal" || spec.kind === "wrc_rear") {
+      // The bodyshell crushed into the cage from the front (the front
+      // bulkhead) or from the rear: both front feet -- and where a 253-25 or
+      // the transverse dash bars reach the strut towers -- or both backstay
+      // feet, pushed together along the car, the other feet fixed.
+      const front = spec.kind === "wrc_frontal";
+      const rows = front ? ["front_left", "front_right"] : ["backstay_left", "backstay_right"];
+      let fn = rows.flatMap((r) => frame.footNodes[r] || []);
+      if (front) fn = fn.concat(frame.strutNodes || []);
+      fn = [...new Set(fn)];
+      if (!fn.length) return { error: front ? "The cage as drawn has no front feet." : "The cage as drawn has no backstay feet." };
+      dir = front ? [1, 0, 0] : [-1, 0, 0];
+      const gone = new Set(fn);
+      fixed = frame.fixed.filter((n) => !gone.has(n));
+      rotFixed = fn;
+      contacts = fn;
+      bonded = true;
+      const c = mean(fn.map((n) => nodes[n]));
+      const ys = fn.map((n) => nodes[n][1]);
+      stamp = { center: sub(c, mul(dir, R + 20)), a: [0, 1, 0], b: [0, 0, 1], halfA: (Math.max(...ys) - Math.min(...ys)) / 2 + 100, halfB: 150 };
     } else if (spec.kind === "strut") {
       // The tube ends on this side's strut tower: welded to it, all pushed together.
       const sn = (frame.strutNodes || []).filter(onSide);
