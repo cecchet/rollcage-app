@@ -218,8 +218,12 @@
   // Its gussets (tacos), each side: where the middle hoop meets the
   // lateral (2 in the roof's plane, 2 in the side's), where it crosses
   // 253-14 (2), and at the V tips, outside each bar: the front V's on the
-  // windshield bar, 253-14's on the main hoop's front and 253-22's on its back.
-  const WRC27_GUSSETS = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing front", "crossing rear", "front V tip", "253-14 tip", "253-22 tip"]
+  // windshield bar, 253-14's on the main hoop's front and 253-22's on its back;
+  // the roof's front corner gusset as 2, one each side of 253-14's front bar
+  // (in place of the one across the corner), and 253-7's top, one each side
+  // of the diagonal (toward the hoop's top, and down its leg).
+  const WRC27_GUSSETS = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing front", "crossing rear", "front V tip", "253-14 tip", "253-22 tip",
+    "roof corner outer", "roof corner inner", "253-7 top across", "253-7 top leg"]
     .map((k) => "WRC27 gusset " + k + " " + s + ".stl"));
   const WRC27_FILES = new Set([WRC27_HOOP].concat(WRC27_BARS, [wrc27Foot("left"), wrc27Foot("right")], WRC27_GUSSETS));
   // 253-33 (drawn here too, see update253_33): each side's short bar from
@@ -2537,6 +2541,30 @@
         const top = mean(pts.filter((q) => q.z > hi - 2)), bottom = mean(pts.filter((q) => q.z < lo + 2));
         gusset("WRC27 gusset 253-22 tip " + side + ".stl", top, outward, unit(top, bottom));
       }
+      // The roof's front corner, each side of 253-14's front bar: between it
+      // and the lateral's roof run, and between it and the windshield bar.
+      const C = side === "left" ? l.front : r.front;
+      const back = new THREE.Vector3(-a.dir, 0, 0);
+      gusset("WRC27 gusset roof corner outer " + side + ".stl", C, back, unit(C, J));
+      gusset("WRC27 gusset roof corner inner " + side + ".stl", C, unit(C, J), inward);
+      // 253-7's top on this side of the main hoop (the diagonal whose top
+      // end is here): between it and the hoop's top, and it and the leg.
+      ["Main diagonal  1-  253-7.stl", "Main diagonal  2-  253-7.stl"].forEach((f) => {
+        const dm = meshes[f];
+        if (!dm) return;
+        const dp = pointsOf(dm);
+        let zl = Infinity, zh = -Infinity;
+        dp.forEach((q) => { zl = Math.min(zl, q.z); zh = Math.max(zh, q.z); });
+        const T = mean(dp.filter((q) => q.z > zh - 2)), Bt = mean(dp.filter((q) => q.z < zl + 2));
+        if (!onSide(T)) return;
+        // (the hoop's leg below it: the main rollbar's points on this side, below
+        // the top's bend and above the foot -- a point along the leg)
+        const mp = pointsOf(main).filter((q) => onSide(q) && q.z < T.z - 15 && q.z > a.z0 + 3);
+        if (!mp.length) return;
+        const legPt = mean(mp);
+        gusset("WRC27 gusset 253-7 top across " + side + ".stl", T, inward, unit(T, Bt));
+        gusset("WRC27 gusset 253-7 top leg " + side + ".stl", T, unit(T, Bt), unit(T, legPt));
+      });
     });
   }
   // Called by app.js after every applyState/setMeshTransforms (it depends

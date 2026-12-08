@@ -3270,7 +3270,7 @@
   // pre-rendered template thumbnails then count as stale until they're
   // rebuilt, and pictures' "Selected parts" snapshots are redrawn (see
   // refreshPartsShots).
-  const MODEL_LOOK_REV = 5;
+  const MODEL_LOOK_REV = 6;
   // What a template's thumbnail was drawn from: a hash of its design.
   function templateThumbKey(t) {
     const s = MODEL_LOOK_REV + JSON.stringify([t.vehicle, t.pathId, t.answers]);
@@ -10511,7 +10511,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   const WRC27_ROOF_FILES = ["left", "right"].flatMap((s) => ["WRC27 253-14 front " + s + ".stl", "WRC27 253-14 rear " + s + ".stl", "WRC27 front V " + s + ".stl"]);
   // (and its own: the middle hoop's foot plates, and its gussets -- tacos)
   const WRC27_FOOT_FILES = ["Foot WRC27 middle hoop left.stl", "Foot WRC27 middle hoop right.stl"];
-  const WRC27_GUSSET_FILES = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing front", "crossing rear", "front V tip", "253-14 tip", "253-22 tip"]
+  const WRC27_GUSSET_FILES = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing front", "crossing rear", "front V tip", "253-14 tip", "253-22 tip",
+    "roof corner outer", "roof corner inner", "253-7 top across", "253-7 top leg"]
     .map((k) => "WRC27 gusset " + k + " " + s + ".stl"));
   function isWrc27Cage() { return getAnswer("wrc27_cage").value === "yes"; }
   function computeCageColors() {
@@ -10882,7 +10883,18 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       owner[WRC27_HOOP_FILE] = "main_structure_layout";
       WRC27_FOOT_FILES.forEach((f) => { colors[f] = CAGE_COLOR.foot; owner[f] = "mounting_feet_design"; });
       // (253-22's tip gussets with a 253-22)
-      WRC27_GUSSET_FILES.filter((f) => !/253-22/.test(f) || getAnswer("backstay_diagonals").value === "253-22").forEach((f) => { colors[f] = CAGE_COLOR.gussetTaco; });
+      WRC27_GUSSET_FILES.filter((f) => !/253-22|roof corner|253-7/.test(f) || (/253-22/.test(f) && getAnswer("backstay_diagonals").value === "253-22")).forEach((f) => { colors[f] = CAGE_COLOR.gussetTaco; });
+      ["left", "right"].forEach((side) => {
+        // (253-7's top gussets, each side of the diagonal whose top end is on this side -- with that diagonal)
+        const diag = side === "left" ? MAIN_DIAG_TOP_LEFT_FILE : MAIN_DIAG_TOP_RIGHT_FILE;
+        if (colors[diag] && colors[diag] !== "hidden") ["253-7 top across", "253-7 top leg"].forEach((k) => { colors["WRC27 gusset " + k + " " + side + ".stl"] = CAGE_COLOR.gussetTaco; });
+        // (the roof's front corner gusset as 2, each side of 253-14's front bar, in its design's color)
+        const corner = "Roof corner gusset front " + side + ".stl";
+        if (getAnswer("roof_bars").value === "253-14" && colors[corner] && colors[corner] !== "hidden") {
+          ["roof corner outer", "roof corner inner"].forEach((k) => { colors["WRC27 gusset " + k + " " + side + ".stl"] = colors[corner]; });
+          colors[corner] = "hidden";
+        }
+      });
       if (getAnswer("roof_bars").value === "253-14") {
         ["Roof bar 253-14 left.stl", "Roof bar 253-14 right.stl"].forEach((f) => { colors[f] = "hidden"; });
         WRC27_ROOF_FILES.forEach((f) => { colors[f] = CAGE_COLOR.roofBar; owner[f] = "roof_bars"; });

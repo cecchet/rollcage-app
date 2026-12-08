@@ -525,7 +525,11 @@
           if ([B.pts[0], B.pts[B.pts.length - 1]].some((E) => onFoot(E, 30) && dist(dense[0], E) < 150)) return;
           let k = 0;
           for (; k < dense.length - 1; k++) if (closestOnBar(B, dense[k]).d > A.r + B.r) break;
-          const run = k * 10;
+          // (Counted from where it crosses B's axis: an end a little past it -- a V's tip
+          // on the windshield bar or the main hoop -- isn't running along it.)
+          let k0 = 0;
+          for (let j = 1; j < k; j++) if (closestOnBar(B, dense[j]).d < closestOnBar(B, dense[k0]).d) k0 = j;
+          const run = (k - k0) * 10;
           if (run > Math.max(60, 1.6 * (A.r + B.r)) && (!best || run > best.run)) best = { run, k };
         });
         if (!best || best.k >= dense.length - 3) return;
@@ -1157,29 +1161,31 @@
       // (Nor 253-9's bend bars' gusset: a long plate between the 2 door bars, at no junction -- drawn as modeled.)
       if (/^Door bar gusset 253-9/i.test(g.file || "")) return;
       const c = mul(add(g.min, g.max), 0.5);
-      const half = len(sub(g.max, g.min)) / 2;
-      let best = null, bd = Math.max(80, half * 1.5);
-      barsAt.forEach((set, n) => { if (set.size < 2) return; const d = dist(nodes[n], c); if (d < bd) { bd = d; best = n; } });
-      if (best == null) return;
-      const J = nodes[best];
-      // (the tubes leaving the junction: each element's direction from it)
-      const dirs = elems.filter((e) => e.n1 === best || e.n2 === best).map((e) => norm(sub(nodes[e.n1 === best ? e.n2 : e.n1], J)));
-      const v = norm(sub(c, J));
-      let pair = null, ps = -Infinity;
-      for (let i = 0; i < dirs.length; i++) for (let j = i + 1; j < dirs.length; j++) {
-        const cos = dot(dirs[i], dirs[j]);
-        if (cos > 0.97 || cos < -0.97) continue; // (in line: no corner between them)
-        const sc = dot(norm(add(dirs[i], dirs[j])), v);
-        if (sc > ps) { ps = sc; pair = [dirs[i], dirs[j]]; }
-      }
-      if (!pair) return;
+      const half = len(sub(g.max, g.min)) / 2, reach = Math.max(80, half * 1.5);
       // (its legs: as long as the model's plate is across -- its box's longest
       // side, less a tube's half width the plate's edge wraps; a triangle with
       // legs L at angle a spans max(L, 2 L sin(a/2)))
       const span = Math.max(...sub(g.max, g.min)) - 20;
-      const ang = Math.acos(Math.max(-1, Math.min(1, dot(pair[0], pair[1]))));
-      const L = Math.max(50, Math.min(220, span / Math.max(1, 2 * Math.sin(ang / 2))));
-      out[g.file] = [J, add(J, mul(pair[0], L)), add(J, mul(pair[1], L))];
+      // The junction and the 2 tubes leaving it whose triangle's middle is
+      // nearest the plate's: the corner it fills -- not just the nearest
+      // junction (a roof corner gusset's middle is nearer where 253-31 meets
+      // the windshield bar than the corner it's welded into.)
+      let best = null;
+      barsAt.forEach((set, n) => {
+        if (set.size < 2 || dist(nodes[n], c) > reach) return;
+        const J = nodes[n];
+        // (the tubes leaving the junction: each element's direction from it)
+        const dirs = elems.filter((e) => e.n1 === n || e.n2 === n).map((e) => norm(sub(nodes[e.n1 === n ? e.n2 : e.n1], J)));
+        for (let i = 0; i < dirs.length; i++) for (let j = i + 1; j < dirs.length; j++) {
+          const cos = dot(dirs[i], dirs[j]);
+          if (cos > 0.97 || cos < -0.97) continue; // (in line: no corner between them)
+          const ang = Math.acos(Math.max(-1, Math.min(1, cos)));
+          const L = Math.max(50, Math.min(220, span / Math.max(1, 2 * Math.sin(ang / 2))));
+          const d = dist(add(J, mul(add(dirs[i], dirs[j]), L / 3)), c);
+          if (!best || d < best.d) best = { d, tri: [J, add(J, mul(dirs[i], L)), add(J, mul(dirs[j], L))] };
+        }
+      });
+      if (best) out[g.file] = best.tri;
     });
     return out;
   }
