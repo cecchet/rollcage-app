@@ -323,6 +323,14 @@ div.load-test-all-item:not(.running):not(.pending) { cursor: default; }
 .load-test-all-replay { padding: 1px 8px; white-space: nowrap; }
 .load-test-all-replay.disabled { opacity: 0.4; cursor: default; }
 .load-test-all-nav { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.load-test-stale { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 8px; padding: 8px 10px; border: 1px solid #d97706; border-radius: 8px; background: rgba(217, 119, 6, 0.12); }
+.load-test-stale span { flex: 1 1 260px; }
+.load-test-angles { display: flex; flex-direction: column; gap: 6px; }
+.load-test-angle-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.load-test-angle-name { font-weight: 600; min-width: 1.2em; }
+.load-test-angle-num { width: 4.5em; text-align: right; }
+.load-test-angle-row input[type=range] { flex: 1 1 140px; min-width: 120px; }
+.load-test-angle-hint { flex-basis: 100%; font-size: 0.85em; margin: -2px 0 2px 1.8em; }
 /* the summary's "Why": what differs between the two, and why it shows */
 .load-test-why { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
 .load-test-why p { margin: 4px 0 0; color: var(--muted); }

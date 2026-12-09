@@ -164,7 +164,8 @@
     state.expandedIds = {};
     state.aiAnalysis = { accepted: {} };
     state.mediaViewer = null;
-    state.activeTab = PHASE_ORDER[0];
+    // (From Part 9 -- another cage loaded to test: back to Part 9 with it.)
+    state.activeTab = state.activeTab === LOAD_TEST_PHASE && LOAD_TEST_ON ? LOAD_TEST_PHASE : PHASE_ORDER[0];
   }
 
   function startNew() {
@@ -11849,41 +11850,57 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   const LOAD_TEST_CUSTOM_KEY = "rollcage-app-custom-load-tests";
   const LOAD_TEST_SELECTION_KEY = "rollcage-app-load-test-selection";
   const LOAD_TEST_PLATES = [["small", "Small", 100, 100], ["medium", "Medium", 250, 250], ["fia", "FIA", 450, 250], ["custom", "Custom size", null, null]];
-  const LOAD_TEST_FROMS = [["front", "The front", 0, 0], ["rear", "The rear", 180, 0], ["left", "The left", 90, 0], ["right", "The right", -90, 0], ["top", "The top", 0, 90], ["bottom", "The bottom", 0, -90]];
+  // (presets: [id, label, rx, ry] -- see loadTestCustomAngles)
+  const LOAD_TEST_FROMS = [["top", "The top", 0, 0], ["bottom", "The bottom", 180, 0], ["front", "The front", 0, -90], ["rear", "The rear", 0, 90], ["left", "The left", 90, 0], ["right", "The right", -90, 0]];
   function loadTestStored(key, def) {
     try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? def : v; } catch (e) { return def; }
   }
   function loadTestStore(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } }
   function loadTestCustomTests() { const l = loadTestStored(LOAD_TEST_CUSTOM_KEY, []); return Array.isArray(l) ? l : []; }
   function loadTestDefaultCustom() {
-    return { file: null, fileLabel: "", point: null, az: 0, el: 90, plate: "fia", plateW: 450, plateH: 250, forceMode: "weight", factor: 3.5, daN: 5000 };
+    return { file: null, fileLabel: "", point: null, rx: 0, ry: 0, rz: 0, plate: "fia", plateW: 450, plateH: 250, forceMode: "weight", factor: 3.5, daN: 5000 };
   }
   function loadTestCustomDims(c) {
     const p = LOAD_TEST_PLATES.find(([id]) => id === c.plate);
     return p && p[2] ? [p[2], p[3]] : [c.plateW > 0 ? c.plateW : 450, c.plateH > 0 ? c.plateH : 250];
   }
-  // The push's direction (model axes: x to the rear, y to the right, z up), from where it comes from.
+  // The push's angles, degrees: a push straight down (from the top) turned rx
+  // about the car's long axis (X: 90 tilts it to push toward the right -- from
+  // the left; -90 from the right), then ry about the axis across it (Y: 90 from
+  // the rear, -90 from the front); rz turns the plate around the push (Z: 0, its
+  // long side along the tube). A test saved before (az around the car, el up)
+  // has its own angles worked out from those.
+  function loadTestCustomAngles(c) {
+    if (c.rx != null || c.ry != null) return { rx: +c.rx || 0, ry: +c.ry || 0, rz: +c.rz || 0 };
+    const r = Math.PI / 180, az = (c.az || 0) * r, el = (c.el == null ? 90 : c.el) * r;
+    const d = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), -Math.sin(el)];
+    const rx = Math.asin(Math.max(-1, Math.min(1, d[1]))), cx = Math.cos(rx);
+    const ry = cx > 1e-6 ? Math.atan2(-d[0], -d[2]) : 0;
+    return { rx: Math.round(rx / r), ry: Math.round(ry / r), rz: 0 };
+  }
+  // The push's direction (model axes: x to the rear, y to the right, z up).
   function loadTestCustomDir(c) {
-    const r = Math.PI / 180, az = (c.az || 0) * r, el = (c.el || 0) * r;
-    return [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), -Math.sin(el)].map((x) => Math.round(x * 1e4) / 1e4 || 0);
+    const r = Math.PI / 180, { rx, ry } = loadTestCustomAngles(c), a = rx * r, b = ry * r;
+    return [-Math.cos(a) * Math.sin(b), Math.sin(a), -Math.cos(a) * Math.cos(b)].map((x) => Math.round(x * 1e4) / 1e4 || 0);
   }
   // stress.js's spec for a custom test (or a spec, normalized: to compare two).
   function loadTestCustomSpec(c) {
     const [w, h] = loadTestCustomDims(c);
     const s = { kind: "custom", id: c.id || null, file: c.file || null, fileLabel: c.fileLabel || "", point: c.point || null,
-      az: c.az || 0, el: c.el || 0, dir: loadTestCustomDir(c), plate: c.plate || "fia", plateW: w, plateH: h, forceMode: c.forceMode === "daN" ? "daN" : "weight" };
+      ...loadTestCustomAngles(c), dir: loadTestCustomDir(c), plate: c.plate || "fia", plateW: w, plateH: h, forceMode: c.forceMode === "daN" ? "daN" : "weight" };
     if (s.forceMode === "daN") s.daN = c.daN > 0 ? c.daN : 5000; else s.factor = c.factor > 0 ? c.factor : 3.5;
     return s;
   }
   // The preset it is exactly, if any (straight up or down: whatever its angle around).
   function loadTestCustomPreset(c) {
-    const turn = (a) => ((((a || 0) % 360) + 540) % 360) - 180;
-    return LOAD_TEST_FROMS.find(([, , az, el]) => (Math.abs(el) === 90 ? el === c.el : turn(az) === turn(c.az) && el === (c.el || 0)));
+    const d = loadTestCustomDir(c);
+    return LOAD_TEST_FROMS.find(([, , rx, ry]) => { const p = loadTestCustomDir({ rx, ry }); return Math.hypot(p[0] - d[0], p[1] - d[1], p[2] - d[2]) < 1e-3; });
   }
   // Where it comes from, in words: a preset's name, else its angles.
   function loadTestCustomFromText(c) {
     const p = loadTestCustomPreset(c);
-    return p ? "from " + p[1].toLowerCase() : "from " + c.az + "° around (0° the front, 90° the left) and " + c.el + "° up";
+    const { rx, ry, rz } = loadTestCustomAngles(c);
+    return (p ? "from " + p[1].toLowerCase() : "at X " + rx + "°, Y " + ry + "° from straight down") + (rz ? ", the plate turned " + rz + "°" : "");
   }
   // A test's id in the library (and its selection): a custom test's own, else its spec.
   function loadTestTestId(spec) {
@@ -11928,6 +11945,55 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const lt = state.loadTest;
     if (lt && lt.custom && lt.custom.id === id) delete lt.custom.id;
     render();
+  }
+  // Custom tests to a file, to share them: [{ name, custom }] (the point is on
+  // the 3D model, the same for every cage). Brought in by loadTestImportCustom.
+  const LOAD_TEST_CUSTOM_FORMAT = "rollcage-app-custom-load-tests";
+  function loadTestExportCustom(list, name) {
+    const data = { format: LOAD_TEST_CUSTOM_FORMAT, version: 1, tests: list.map((t) => ({ name: t.name || "Custom test", custom: t.custom })) };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = (name || "Custom load tests").replace(/[\\/:*?"<>|]+/g, "-").trim() + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+  // A file of custom tests (loadTestExportCustom's) added to this browser's,
+  // each selected: one already here (same name, same test) skipped, one
+  // with a name already taken numbered.
+  function loadTestImportCustom(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      let tests = null;
+      try {
+        const data = JSON.parse(reader.result);
+        tests = Array.isArray(data) ? data : data && Array.isArray(data.tests) ? data.tests : null;
+      } catch (e) { tests = null; }
+      const valid = (tests || []).filter((t) => t && t.custom && Array.isArray(t.custom.point) && t.custom.point.length === 3 && t.custom.point.every((x) => Number.isFinite(x)));
+      if (!valid.length) { window.alert("No custom load tests in this file."); return; }
+      const list = loadTestCustomTests();
+      const same = (a, b) => JSON.stringify(loadTestCustomSpec(Object.assign({}, a, { id: null }))) === JSON.stringify(loadTestCustomSpec(Object.assign({}, b, { id: null })));
+      let added = 0, skipped = 0;
+      valid.forEach((t) => {
+        const custom = Object.assign({}, t.custom);
+        delete custom.id;
+        let name = String(t.name || "Custom test").slice(0, 120);
+        if (list.some((x) => x.name === name && same(x.custom, custom))) { skipped++; return; }
+        if (list.some((x) => x.name === name)) { let n = 2; while (list.some((x) => x.name === name + " (" + n + ")")) n++; name += " (" + n + ")"; }
+        const id = "ct_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        list.push({ id, name, custom });
+        loadTestSetSelected(["custom:" + id], true);
+        added++;
+      });
+      loadTestStore(LOAD_TEST_CUSTOM_KEY, list);
+      state.loadTestLibOpen = state.loadTestLibOpen || {};
+      state.loadTestLibOpen["Custom tests"] = true;
+      render();
+      window.alert(added + " custom test" + (added === 1 ? "" : "s") + " imported" + (skipped ? ", " + skipped + " already here" : "") + ".");
+    };
+    reader.readAsText(file);
   }
   // Picking the point: the next click on the 3D model, on a tube.
   function loadTestStartPick() {
@@ -12003,6 +12069,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (The main hoop's side load is under Side impact.)
     const lt = state.loadTest;
     if (lt.group === "main" && lt.load === "side") { lt.group = "side_impact"; lt.impact = "main"; lt.load = "vertical"; }
+    // (The dash bar's impacts: their own section now.)
+    if (lt.group === "side_impact" && lt.impact === "dash") { lt.group = "dash"; lt.impact = "door"; }
     return lt;
   }
   // The load case for stress.js's runTest.
@@ -12029,11 +12097,13 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     }
     if (lt.group === "side_impact") {
       if (lt.impact === "main") return { kind: "main_side", side: lt.side };
-      if (lt.impact === "dash") return { kind: "dash", side: lt.side, from: lt.dashFrom || "side" };
       if (lt.impact === "tree") return { kind: "tree", side: lt.side };
+      if (lt.impact === "lateral") return { kind: "lateral_side", side: lt.side };
+      if (lt.impact === "pillar_mid") return { kind: "lateral_side", side: lt.side, at: "middle" };
       return { kind: "side_impact", side: lt.side };
     }
-    if (lt.group === "a_pillar") return { kind: "a_pillar", side: lt.side };
+    if (lt.group === "dash") return { kind: "dash", side: lt.side, from: lt.dashFrom || "side" };
+    if (lt.group === "a_pillar") return Object.assign({ kind: "a_pillar", side: lt.side }, lt.pillarAt && lt.pillarAt !== "middle" ? { at: lt.pillarAt } : {});
     if (lt.group === "wrc") return { kind: lt.wrcKind, side: lt.side || "left" };
     const from = lt.from === "bottom" ? "bottom" : /^main_hoop/.test(lt.foot) ? "side" : lt.from;
     return { kind: "foot", foot: lt.foot, from };
@@ -12140,8 +12210,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const own = (c) => c && Object.assign({}, c, { sections: c.baseSections || c.sections });
     const cages = [[loadTestCageName(), own(loadTestRun && loadTestRun.cage), "current"]].concat(loadTestKept ? [[loadTestKeptName(), own(loadTestKept), "kept"]] : []);
     const redraw = () => { const tub = document.getElementById("loadTestTubing"); if (tub) tub.replaceChildren(loadTestTubingLegend()); };
-    // (another tubing picked: the tests run again with it -- render, as for any change)
-    const setOverride = (which, key, spec) => { if (spec) loadTestOverrides[which][key] = spec; else delete loadTestOverrides[which][key]; loadTestTubeEdit = null; loadTestAll = null; render(); };
+    // (another tubing picked: the results out of date, nothing run -- see loadTestAllStale -- till Run them again)
+    const setOverride = (which, key, spec) => { if (spec) loadTestOverrides[which][key] = spec; else delete loadTestOverrides[which][key]; loadTestTubeEdit = null; render(); };
     const inches = (mmv) => (mmv / 25.4).toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
     return el("div", { class: "load-test-tubing" }, [
       el("div", { class: "load-test-tubing-head" }, [
@@ -12197,13 +12267,13 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // The test library's list to select from is what Part 9 shows.
   function loadTestLibraryShown() {
     const lt = state.loadTest;
-    return !!lt && lt.mode === "all" && !loadTestAllBusy && (!loadTestAllFresh() || !!state.loadTestLibEdit);
+    return !!lt && lt.mode === "all" && !loadTestAllBusy && (!loadTestAllUsable() || !!state.loadTestLibEdit);
   }
   // A test on the model and its result boxes: setting up one (Add a new test),
   // or in the test library, one picked from results run for this cage.
   function loadTestShowsOne() {
     const lt = state.loadTest;
-    return !lt || lt.mode !== "all" || (!loadTestAllBusy && !state.loadTestLibEdit && !!state.loadTestAllFocus && loadTestAllFresh());
+    return !lt || lt.mode !== "all" || (!loadTestAllBusy && !state.loadTestLibEdit && !!state.loadTestAllFocus && loadTestAllUsable());
   }
   // Selecting the tests: the one under the pointer (or just ticked, on a touch
   // screen) shown on the model -- its plate where it pushes and which way, as
@@ -12469,6 +12539,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const pillarGusset = { left: geo.gussets.includes("A-pillar gusset left.stl"), right: geo.gussets.includes("A-pillar gusset right.stl") };
       const key = [loadTestKey(spec), weightKg, loadTestGeoKey(geo), JSON.stringify(sections), JSON.stringify(pillarGusset), JSON.stringify(geo.gussets)].join("|");
       loadTestCurrentCageKey = key.split("|").slice(1).join("|");
+      // (the cage itself, without what's only tested with it: the car weight, the tubing picked in the legend)
+      loadTestCurrentDesignKey = [loadTestGeoKey(geo), JSON.stringify(baseSections), JSON.stringify(pillarGusset), JSON.stringify(geo.gussets)].join("|");
+      // (the list drawn before these keys were known: drawn again once, with its out of date note or without)
+      if (lt.mode === "all" && !loadTestAllBusy && !state.loadTestLibEdit && loadTestAllUsable() && loadTestAllStale() !== loadTestStaleDrawn) { loadTestStaleDrawn = loadTestAllStale(); setTimeout(render, 0); return; }
       const keptKey = loadTestKept ? [loadTestKey(spec), weightKg, loadTestKeptStamp()].join("|") : null;
       const shown = () => {
         const r = loadTestRun.result;
@@ -12485,16 +12559,26 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         fillLoadTestResults();
         // (The library's results shown, for a cage they weren't run on -- a new
         // one loaded, or its design changed: the selected tests run again, for
-        // this one. Not before they've been run at all: the user selects them first.
+        // this one. Not for the car weight or a tubing picked to test with: those
+        // only leave the results out of date, till Run them again -- several
+        // can be changed first. Not before they've been run at all: the user selects them first.
         // Nor for a cage kept for comparison, or cleared: only the current cage
         // changing runs them; for the other, the user presses Run.)
-        if (lt.mode === "all" && loadTestAll && loadTestAll.key !== loadTestCurrentCageKey && !state.loadTestLibEdit && !loadTestAllFresh() && !loadTestAllBusy && !loadTestReporting && loadTestRun && loadTestRun.cage && !r.error) {
+        if (lt.mode === "all" && loadTestAll && loadTestAll.key !== loadTestCurrentCageKey && loadTestAll.designKey !== loadTestCurrentDesignKey && !state.loadTestLibEdit && !loadTestAllFresh() && !loadTestAllBusy && !loadTestReporting && loadTestRun && loadTestRun.cage && !r.error) {
           loadTestAll = null;
           setTimeout(runAllLoadTests, 0);
         }
       };
       const fresh = loadTestRun && loadTestRun.key === key && (!loadTestKept || (loadTestKeptRun && loadTestKeptRun.key === keptKey));
       if (fresh) { shown(); return; }
+      // (The results out of date -- the car weight or a tubing changed: the test picked
+      // keeps its result as run, nothing runs till Run them again.)
+      if (lt.mode === "all" && loadTestAllStale() && loadTestRun && loadTestRun.result) {
+        // (the cage as it's to be tested now -- its tubing picked, its legend -- for Run them again)
+        loadTestRun = Object.assign({}, loadTestRun, { cage: { geo, sections, baseSections, pillarGusset, labels: loadTestLabels(geo) } });
+        shown();
+        return;
+      }
       loadTestBusy = true;
       fillLoadTestResults();
       const request = key + "#" + keptKey;
@@ -12504,6 +12588,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       // a reload: the test library drew before there was a cage to run, its Run
       // button off, so it's drawn again once there is one)
       const firstCage = !(loadTestRun && loadTestRun.cage);
+      // (the results just run with other settings -- the car weight, a tubing -- not yet
+      // usable till this cage's run matches them: the list drawn again once it does)
+      const listWaiting = state.loadTest.mode === "all" && !!loadTestAll && !loadTestAllUsable();
       (async () => {
         if (!loadTestRun || loadTestRun.key !== key) {
           const cage = { geo, sections, baseSections, pillarGusset, labels: loadTestLabels(geo) };
@@ -12520,7 +12607,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         loadTestRequest = null;
         if (state.activeTab === LOAD_TEST_PHASE) {
           shown();
-          if (firstCage && loadTestRun && loadTestRun.cage && state.loadTest.mode === "all") render();
+          if ((firstCage || (listWaiting && loadTestAllUsable())) && loadTestRun && loadTestRun.cage && state.loadTest.mode === "all") render();
         }
       })();
     }, 0));
@@ -12565,14 +12652,15 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       case "front_center_rear": return "3.5 × " + w + " daN pushed toward the front on the middle of the front hoop's top by an upright 250 × 250 mm plate, from the rear.";
       case "main_center": return "3.5 × " + w + " daN pushed straight down on the middle of the main hoop's top by a 250 × 250 mm plate.";
       case "front_center": return "3.5 × " + w + " daN pushed straight down on the middle of the front hoop's top by a 250 × 250 mm plate.";
-      case "a_pillar": return "3.5 × " + w + " daN striking the middle of the " + side + " A-pillar (the front hoop's windshield lateral) from the front.";
+      case "a_pillar": return "3.5 × " + w + " daN striking the " + (spec.at === "top" ? "top" : spec.at === "bottom" ? "bottom" : "middle") + " of the " + side + " A-pillar (the front hoop's windshield lateral) from the front" + (spec.at ? ", a 150 mm plate a few cm from its " + spec.at + " end." : ".");
       case "dash": return "3.5 × " + w + " daN striking the " + side + " end of the dash bar, where it meets the front hoop's leg, " + (spec.from === "front" ? "from the front" : spec.from === "45" ? "at 45°, from the front and the side" : "from the side") + ".";
       case "front_side": return "3.5 × " + w + " daN pushed in on the front hoop's " + side + " pillar, 550 mm above its foot: the FIA's side load test, on the front hoop.";
       case "tree": return "3.5 × " + w + " daN pushed in on the " + side + " side by a tree: an upright bar from the sill bar up to the roof's side rail, where the door bars cross: it strikes the door bars first, then whatever it reaches further in -- the roof rail if the side gives way.";
+      case "lateral_side": return "3.5 × " + w + " daN pushed in on the " + side + " A-pillar (the front hoop's windshield lateral) from the side, " + (spec.at === "middle" ? "halfway down it" : "on its upper half -- a third of the way down from its top --") + " by a 250 × 250 mm plate.";
       case "side_impact": return "3.5 × " + w + " daN pushed in on the " + side + " door bars by a vertical bar where they cross, from the sill bar to the top door bar.";
       case "strut": return "3.5 × " + w + " daN pushing the " + side + " strut tower, where the 253-25 or the transverse dash bars reach it, " + ({ side: "in from the side", top: "down from the top", bottom: "up from the bottom" }[spec.from] || "from the front") + ", the cage's feet and the other strut tower fixed.";
       case "custom": return (spec.daN > 0 ? spec.daN.toLocaleString("en-US") + " daN" : spec.factor + " × " + w + " daN") + " pushed on the " + (spec.fileLabel || "tube picked") +
-        " at the point picked, " + loadTestCustomFromText(spec) + ", by a " + spec.plateW + " × " + spec.plateH + " mm plate (its long side along the tube): a custom test.";
+        " at the point picked, " + loadTestCustomFromText(spec) + ", by a " + spec.plateW + " × " + spec.plateH + " mm plate" + (spec.rz ? "" : " (its long side along the tube)") + ": a custom test.";
       case "foot": return "3.5 × " + w + " daN pushing the " + foot + " foot " + (spec.from === "bottom" ? "up from the bottom" : "in " + (spec.from === "side" ? "from the side" : spec.from === "45" ? "at 45°, " + along + " and the side" : along)) + ", the other feet fixed.";
       default: return "";
     }
@@ -12673,12 +12761,17 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     center("Front hoop", "front");
     corner("Front hoop", "front", "FIA angle");
     sides.forEach(([s, S]) => add("Front hoop", "Side", S, { kind: "front_side", side: s }));
-    sides.forEach(([s, S]) => add("A-pillar strike", "A-pillar", S, { kind: "a_pillar", side: s }));
+    // (its top, its middle -- the first one, its spec without "at" -- and its bottom)
+    [["top", "Top"], ["middle", "Middle"], ["bottom", "Bottom"]].forEach(([at, A]) =>
+      sides.forEach(([s, S]) => add("A-pillar strike", A, S, Object.assign({ kind: "a_pillar", side: s }, at === "middle" ? {} : { at }))));
     sides.forEach(([s, S]) => add("Side impact", "Main hoop", S, { kind: "main_side", side: s }));
     sides.forEach(([s, S]) => add("Side impact", "Door bars", S, { kind: "side_impact", side: s }));
+    sides.forEach(([s, S]) => add("Side impact", "Upper lateral", S, { kind: "lateral_side", side: s }));
+    sides.forEach(([s, S]) => add("Side impact", "Mid A-pillar", S, { kind: "lateral_side", side: s, at: "middle" }));
     sides.forEach(([s, S]) => add("Side impact", "Tree", S, { kind: "tree", side: s }));
+    // (the dash bar's own section: each end, from the side, at 45° and from the front)
     sides.forEach(([s, S]) => [["side", "from the side"], ["45", "at 45°"], ["front", "from the front"]].forEach(([f, F]) =>
-      add("Side impact", "Dash bar", S + ", " + F, { kind: "dash", side: s, from: f })));
+      add("Dash bar", S, F, { kind: "dash", side: s, from: f })));
     if (loadTestHasStrut(cage)) sides.forEach(([s, S]) => [["front", "from the front"], ["side", "from the side"], ["top", "from the top"], ["bottom", "from the bottom"]].forEach(([f, F]) =>
       add("Strut towers", S, F, { kind: "strut", side: s, from: f })));
     LOAD_TEST_FEET.forEach(([foot, name]) => {
@@ -12777,11 +12870,24 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // last run's, which may still be the cage before a new one was loaded.)
   let loadTestCurrentCageKey = null;
   function loadTestAllFresh() { return !!loadTestAll && !!loadTestCurrentCageKey && loadTestCurrentCageKey === loadTestAll.key && !!loadTestRun && loadTestCageKey(loadTestRun) === loadTestAll.key; }
+  // (The cage as designed, as syncLoadTest last took it -- see loadTestCurrentCageKey.)
+  let loadTestCurrentDesignKey = null;
+  let loadTestStaleDrawn = false; // (whether the results list was last drawn out of date)
+  // Results for this cage, out of date: the car weight or a tubing picked to test
+  // with changed since -- still shown, to change more before running them again.
+  function loadTestAllStale() {
+    if (!loadTestAll || !loadTestCurrentCageKey || !loadTestCurrentDesignKey || loadTestAll.designKey !== loadTestCurrentDesignKey) return false;
+    // (the kept cage's tubing changed too: its results run with the same kept cage, not with what it's tested with now)
+    const keptChanged = !!loadTestKept && !!loadTestAll.keptAt && loadTestAllKept() && loadTestAll.keptAt !== loadTestKeptStamp();
+    return loadTestAll.key !== loadTestCurrentCageKey || keptChanged;
+  }
+  function loadTestAllUsable() { return loadTestAllFresh() || loadTestAllStale(); }
   // (A cage kept for comparison since, or another one: the current cage's results
   // still stand; the kept cage's -- if any, for the one before -- don't
   // (loadTestAllKept), till the tests are run again.)
   // (The kept cage's results, when they were run with it -- and it's still kept.)
-  function loadTestAllKept() { return !!loadTestKept && !!loadTestAll && loadTestAll.keptAt === loadTestKeptStamp(); }
+  // (the same kept cage: its tubing changed since leaves them out of date -- loadTestAllStale -- not gone)
+  function loadTestAllKept() { return !!loadTestKept && !!loadTestAll && !!loadTestAll.keptAt && String(loadTestAll.keptAt).startsWith(String(loadTestKept.at)); }
   // The part's choices (state.loadTest) for a test's spec.
   function loadTestChoicesFor(spec) {
     const k = spec.kind;
@@ -12794,22 +12900,23 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (/^(main|front)_corner(_down|_side|_front|_rear)?$/.test(k)) return { group: k.split("_")[0], load: "corner", cornerPush: k.split("_")[2] || "angle", side: spec.side };
     if (/^(main|front)_center(_front|_rear)?$/.test(k)) return { group: k.split("_")[0], load: "center", centerPush: k.split("_")[2] || "down", side: spec.side };
     if (/^(main|front)_(vertical|center|side)$/.test(k) && k !== "main_side") { const [g, l] = k.split("_"); return { group: g, load: l, side: spec.side }; }
-    if (k === "a_pillar") return { group: "a_pillar", side: spec.side };
+    if (k === "a_pillar") return { group: "a_pillar", side: spec.side, pillarAt: spec.at || "middle" };
     if (/^wrc_/.test(k)) return { group: "wrc", wrcKind: k, side: spec.side };
     if (k === "strut") return { group: "strut", side: spec.side, strutFrom: spec.from };
     if (k === "main_side") return { group: "side_impact", impact: "main", side: spec.side };
     if (k === "side_impact") return { group: "side_impact", impact: "door", side: spec.side };
     if (k === "tree") return { group: "side_impact", impact: "tree", side: spec.side };
-    if (k === "dash") return { group: "side_impact", impact: "dash", side: spec.side, dashFrom: spec.from };
+    if (k === "dash") return { group: "dash", side: spec.side, dashFrom: spec.from };
+    if (k === "lateral_side") return { group: "side_impact", impact: spec.at === "middle" ? "pillar_mid" : "lateral", side: spec.side };
     return { group: "foot", foot: spec.foot, from: spec.from };
   }
   const sameLoadTest = (a, b) => (a.kind === "custom" || b.kind === "custom"
     ? a.kind === b.kind && JSON.stringify(loadTestCustomSpec(a)) === JSON.stringify(loadTestCustomSpec(b))
-    : a.kind === b.kind && (a.side || "") === (b.side || "") && (a.foot || "") === (b.foot || "") && (a.from || "") === (b.from || ""));
+    : a.kind === b.kind && (a.side || "") === (b.side || "") && (a.foot || "") === (b.foot || "") && (a.from || "") === (b.from || "") && (a.at || "") === (b.at || ""));
   async function runAllLoadTests() {
     const run = loadTestRun;
     if (!run || !run.cage || loadTestAllBusy || loadTestReporting) return;
-    const cage = run.cage, weightKg = loadTestWeightKg() || 1200, key = loadTestCageKey(run);
+    const cage = run.cage, weightKg = loadTestWeightKg() || 1200, key = loadTestCurrentCageKey || loadTestCageKey(run), designKey = loadTestCurrentDesignKey;
     // (A cage kept for comparison: each test run on it too, right after.)
     const kept = loadTestKeptCage();
     const tests = loadTestReportTests(cage);
@@ -12841,7 +12948,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
           tests[i].kcurves = ko.curves;
         }
       }
-      if (!runner.cancelled) loadTestAll = { key, tests, keptAt: kept ? loadTestKeptStamp() : null };
+      if (!runner.cancelled) loadTestAll = { key, designKey, tests, keptAt: kept ? loadTestKeptStamp() : null };
     } finally {
       runner.terminate();
       loadTestAllBusy = null;
@@ -12851,7 +12958,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // A test from the list on the model: the part's choices set to it, and its
   // kept result standing as the part's run (so nothing runs again).
   function loadTestShowFromAll(t) {
-    if (!loadTestAllFresh()) return;
+    if (!loadTestAllUsable()) return;
     const lt = state.loadTest;
     // (The test shown, clicked again: all the tests listed again.)
     if (state.loadTestAllFocus && sameLoadTest(loadTestSpecBase(lt), t.spec)) { state.loadTestAllFocus = false; render(); return; }
@@ -13035,7 +13142,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         el("button", { class: "btn small secondary", onclick: () => pick(tests.map((t) => t.id), false) }, ["Select none"]),
         el("button", { class: "btn small secondary", title: "Only the FIA's own tests (its main rollbar, front rollbar and side load tests)",
           onclick: () => { loadTestSetSelected(tests.filter((t) => !isFia(t)).map((t) => t.id), false); pick(tests.filter(isFia).map((t) => t.id), true); } }, ["FIA tests only"]),
-        loadTestAllFresh() ? el("button", { class: "btn small secondary", onclick: () => { state.loadTestLibEdit = false; render(); } }, ["Back to the results"]) : null,
+        loadTestAllUsable() ? el("button", { class: "btn small secondary", onclick: () => { state.loadTestLibEdit = false; render(); } }, ["Back to the results"]) : null,
       ]),
       ...groups.map((g) => {
         const on = g.tests.filter((t) => loadTestIsSelected(t.id)).length;
@@ -13046,7 +13153,18 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         return el("details", { class: "load-test-all-group", open: state.loadTestLibOpen[g.where] === true || (g.where === "Custom tests" && state.loadTestLibOpen[g.where] !== false),
           ontoggle: (e) => { state.loadTestLibOpen[g.where] = e.target.open; } }, [
           el("summary", {}, [groupBox, " ", el("strong", {}, [g.num + ". " + g.where]), " ", el("span", { class: "load-test-muted" }, [on + " of " + g.tests.length + " selected"])]),
-          !g.tests.length ? el("p", { class: "load-test-muted load-test-library-empty" }, ["None yet: Add a new test, set it up and save it."]) : null,
+          !g.tests.length ? el("p", { class: "load-test-muted load-test-library-empty" }, ["None yet: Add a new test, set it up and save it -- or import someone's."]) : null,
+          // (shared as a file: exported here, imported in another browser)
+          g.where === "Custom tests" ? (() => {
+            const input = el("input", { type: "file", accept: "application/json,.json", class: "visually-hidden",
+              onchange: (e) => { const f = e.target.files && e.target.files[0]; if (f) loadTestImportCustom(f); e.target.value = ""; } });
+            return el("div", { class: "load-test-library-bar load-test-custom-share" }, [
+              el("button", { class: "btn small secondary", title: "Add custom tests from a file someone exported", onclick: () => input.click() }, ["Import custom tests…"]),
+              g.tests.length ? el("button", { class: "btn small secondary", title: "Save all your custom tests to a file, to share them",
+                onclick: () => loadTestExportCustom(g.tests.map((t) => t.custom), "Custom load tests") }, ["Export all"]) : null,
+              input,
+            ]);
+          })() : null,
           ...g.tests.map((t) => el("label", { class: "load-test-library-item",
             // (pointed at: where it pushes, on the model)
             onmouseenter: () => loadTestHoverSet(t), onmouseleave: () => loadTestHoverSet(null) }, [
@@ -13057,6 +13175,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             t.custom ? el("span", { class: "load-test-library-actions" }, [
               el("button", { class: "btn small secondary", title: "Open it to change it",
                 onclick: (e) => { e.preventDefault(); Object.assign(state.loadTest, { mode: "one", group: "custom", custom: Object.assign({}, t.custom.custom, { id: t.custom.id }), customName: t.custom.name }); render(); } }, ["Edit"]),
+              el("button", { class: "btn small secondary", title: "Save this custom test to a file, to share it",
+                onclick: (e) => { e.preventDefault(); loadTestExportCustom([t.custom], t.load); } }, ["Export"]),
               el("button", { class: "btn small secondary", title: "Delete this custom test",
                 onclick: (e) => { e.preventDefault(); if (window.confirm("Delete the custom test \"" + t.load + "\"? This can't be undone.")) loadTestDeleteCustom(t.custom.id); } }, ["Delete"]),
             ]) : null,
@@ -13067,7 +13187,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   }
   function loadTestAllPanel() {
     const busy = loadTestAllBusy;
-    if (!busy && (!loadTestAllFresh() || state.loadTestLibEdit)) return loadTestLibraryList();
+    if (!busy && (!loadTestAllUsable() || state.loadTestLibEdit)) return loadTestLibraryList();
     const cur = loadTestSpecBase(state.loadTest);
     const tests = busy ? busy.tests : loadTestAll.tests;
     const groups = [];
@@ -13086,6 +13206,12 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       busy ? el("p", { class: "load-test-all-running" }, ["Running test " + (busy.i + 1) + " of " + busy.n + (two ? ", on both cages" : "") + "…"])
         : el("p", { class: "load-test-muted" }, [focus ? "Click the test again to list all the tests." : "Click a test to see it on the model and its full result below."]),
       !busy && !two && loadTestKept ? el("p", { class: "load-test-muted" }, ["These results are for the current cage only: run them again to test the cage kept for comparison too."]) : null,
+      // (Out of date -- the car weight or a tubing changed: still shown, the test picked too, to change
+      // more first; nothing runs till Run them again.)
+      (loadTestStaleDrawn = !busy && loadTestAllStale()) ? el("div", { class: "load-test-stale" }, [
+        el("span", {}, ["The car weight or the tubing tested with has changed since these results were run: they're out of date. Change anything else you want, then run them again."]),
+        el("button", { class: "btn small load-test-go", onclick: runAllLoadTests }, ["Run them again"]),
+      ]) : null,
       !busy && !focus ? el("div", { class: "load-test-library-bar" }, [
         el("button", { class: "btn small secondary", onclick: () => { state.loadTestLibEdit = true; render(); } }, ["Change the selected tests"]),
         el("button", { class: "btn small load-test-go", onclick: runAllLoadTests }, ["Run them again"]),
@@ -13498,17 +13624,30 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       ]) : null,
     ])]);
     const preset = loadTestCustomPreset(c);
-    rows.push(["From", el("div", { class: "load-test-seg" }, LOAD_TEST_FROMS.map(([id, label, az, el2]) => btn(label, () => setC({ az, el: el2 }), preset && preset[0] === id)))]);
-    // (fine-tuned: around the car, and up or down -- each slider's value beside it)
-    const angle = (label, key, min, max, hint) => {
-      const out = el("span", { class: "load-test-scale-label" }, [(c[key] || 0) + "°"]);
-      return el("span", { class: "load-test-angle" }, [el("span", { class: "load-test-muted" }, [label + " "]),
-        el("input", { type: "range", min: String(min), max: String(max), step: "5", value: String(c[key] || 0), "aria-label": label + " (" + hint + ")", title: hint,
-          oninput: (e) => { out.textContent = e.target.value + "°"; }, onchange: (e) => setC({ [key]: parseFloat(e.target.value) }) }), out]);
+    // (the angles: from a push straight down -- presets, then each angle by slider, number or -/+)
+    const ang = loadTestCustomAngles(c);
+    const setAng = (o) => setC(Object.assign({}, ang, o, { az: undefined, el: undefined }));
+    rows.push(["Presets", el("div", { class: "load-test-seg" }, LOAD_TEST_FROMS.map(([id, label, rx, ry]) => btn(label, () => setAng({ rx, ry }), preset && preset[0] === id)))]);
+    const wrap180 = (v) => ((((Math.round(v) % 360) + 540) % 360) - 180);
+    const angle = (key, label, hint) => {
+      const v = ang[key];
+      const set = (x) => setAng({ [key]: wrap180(x) === -180 ? 180 : wrap180(x) });
+      const num = el("input", { type: "number", min: "-180", max: "180", step: "1", value: String(v), class: "load-test-num load-test-angle-num", "aria-label": label + ", degrees",
+        onchange: (e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x)) set(x); } });
+      const slider = el("input", { type: "range", min: "-180", max: "180", step: "5", value: String(v), "aria-label": label + " (" + hint + ")", title: hint,
+        oninput: (e) => { num.value = e.target.value; }, onchange: (e) => set(parseFloat(e.target.value)) });
+      return el("div", { class: "load-test-angle-row" }, [
+        el("span", { class: "load-test-angle-name", title: hint }, [label]),
+        el("button", { class: "btn small secondary", title: "-5°", onclick: () => set(v - 5) }, ["−"]), num, el("span", {}, ["°"]),
+        el("button", { class: "btn small secondary", title: "+5°", onclick: () => set(v + 5) }, ["+"]),
+        slider, el("span", { class: "load-test-muted load-test-angle-hint" }, [hint]),
+      ]);
     };
-    rows.push(["Angle", el("div", { class: "load-test-controls" }, [
-      angle("Around", "az", -180, 180, "0° the front, 90° the left, -90° the right, 180° the rear"),
-      angle("Up / down", "el", -90, 90, "90° from the top, 0° level, -90° from the bottom"),
+    rows.push(["Angles", el("div", { class: "load-test-angles" }, [
+      el("div", { class: "load-test-muted" }, ["From a push straight down: X and Y tilt it, Z turns the plate around it."]),
+      angle("rx", "X", "tilts it across the car: 90° from the left, -90° from the right"),
+      angle("ry", "Y", "tilts it along the car: 90° from the rear, -90° from the front"),
+      angle("rz", "Z", "turns the plate around the push: 0° its long side along the tube"),
     ])]);
     const daN = c.forceMode === "daN";
     rows.push(["Force set as", el("div", { class: "load-test-controls" }, [
@@ -13574,7 +13713,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (Strut towers: only with a bar reaching them)
     const hasStrut = loadTestHasStrut(loadTestRun && loadTestRun.cage && loadTestCageKey(loadTestRun) === loadTestCurrentCageKey ? loadTestRun.cage : null);
     if (lt.group === "strut" && !hasStrut) lt.group = "main";
-    if (all) rows.push(["Where", seg([["main", "Main hoop"], ["front", "Front hoop"], ["a_pillar", "A-pillar strike"], ["side_impact", "Side impact"]].concat(hasStrut ? [["strut", "Strut towers"]] : [], [["foot", "Feet"], ["custom", "Custom"]]), lt.group, "group")]);
+    if (all) rows.push(["Where", seg([["main", "Main hoop"], ["front", "Front hoop"], ["a_pillar", "A-pillar strike"], ["side_impact", "Side impact"], ["dash", "Dash bar"]].concat(hasStrut ? [["strut", "Strut towers"]] : [], [["foot", "Feet"], ["custom", "Custom"]]), lt.group, "group")]);
     if (lt.group !== "custom" && state.loadTestPicking) loadTestStopPick();
     if (lt.group === "custom") {
       loadTestCustomRows(lt, rows);
@@ -13588,10 +13727,13 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       if (lt.load === "corner") rows.push(["Push", seg([["angle", lt.group === "front" ? "FIA angle" : "Angled"], ["down", "Vertical"], ["side", "From the side"], along], cornerPush, "cornerPush")]);
       if (lt.load === "center") rows.push(["Push", seg([["down", "Vertical"], along], centerPush, "centerPush")]);
     } else if (lt.group === "side_impact") {
-      rows.push(["On", seg([["main", "Main hoop"], ["door", "Door bars"], ["tree", "Tree"], ["dash", "Dash bar"]], lt.impact || "door", "impact")]);
+      rows.push(["On", seg([["main", "Main hoop"], ["door", "Door bars"], ["lateral", "Upper lateral"], ["pillar_mid", "Mid A-pillar"], ["tree", "Tree"]], lt.impact || "door", "impact")]);
       rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
-      if (lt.impact === "dash") rows.push(["From", seg([["side", "The side"], ["45", "45°"], ["front", "The front"]], lt.dashFrom || "side", "dashFrom")]);
+    } else if (lt.group === "dash") {
+      rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
+      rows.push(["From", seg([["side", "The side"], ["45", "45°"], ["front", "The front"]], lt.dashFrom || "side", "dashFrom")]);
     } else if (lt.group === "a_pillar") {
+      rows.push(["On", seg([["top", "Top"], ["middle", "Middle"], ["bottom", "Bottom"]], lt.pillarAt || "middle", "pillarAt")]);
       rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
     } else if (lt.group === "strut") {
       rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
@@ -13736,7 +13878,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (Nor before a test is picked from the results: the model shows none.)
     if (!loadTestShowsOne()) {
       box.innerHTML = "";
-      const text = loadTestAllBusy ? "Computing…" : loadTestAllFresh() && !state.loadTestLibEdit ? "Click a test in the list to see it here." : "";
+      const text = loadTestAllBusy ? "Computing…" : loadTestAllUsable() && !state.loadTestLibEdit ? "Click a test in the list to see it here." : "";
       // (selecting them: the one pointed at keeps its words on the model)
       if (!(loadTestHover && loadTestLibraryShown())) syncLoadTestViewer(true, text);
       const info = document.getElementById("loadTestKeptInfo");

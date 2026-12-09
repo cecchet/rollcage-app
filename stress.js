@@ -1785,6 +1785,7 @@
     a_pillar: { factor: 3.5, limit: 50, fia: false },
     dash: { factor: 3.5, limit: 50, fia: false },
     side_impact: { factor: 3.5, limit: 50, fia: false },
+    lateral_side: { factor: 3.5, limit: 50, fia: false },
     tree: { factor: 3.5, limit: 50, fia: false },
     foot: { factor: 3.5, limit: 50, fia: false },
     strut: { factor: 3.5, limit: 50, fia: false },
@@ -1956,15 +1957,17 @@
       return run;
     };
     // The middle of a run of elements (by length): a node there, split in if needed.
-    const midNode = (run) => {
+    // (frac: how far down the run, from its top -- its middle by default)
+    const midNode = (run, frac) => {
       const total = run.reduce((t, e) => t + dist(nodes[e.n1], nodes[e.n2]), 0);
+      const at = total * (frac == null ? 0.5 : frac);
       let acc = 0;
       for (const e of run) {
         const L = dist(nodes[e.n1], nodes[e.n2]);
-        if (acc + L >= total / 2) {
+        if (acc + L >= at) {
           const a = nodes[e.n1], b = nodes[e.n2];
           const top = a[2] > b[2] ? a : b, bottom = a[2] > b[2] ? b : a;
-          const p = add(top, mul(sub(bottom, top), (total / 2 - acc) / L));
+          const p = add(top, mul(sub(bottom, top), (at - acc) / L));
           const group = new Set([e.n1, e.n2]);
           splitAt(frame, (x) => x === e, 2, p[2], group);
           live = liveNodes();
@@ -2014,11 +2017,31 @@
       const top = nodes[run[0].n1][2] > nodes[run[0].n2][2] ? run[0].n1 : run[0].n2;
       const last = run[run.length - 1], bottom = nodes[last.n1][2] < nodes[last.n2][2] ? last.n1 : last.n2;
       const axis = norm(sub(nodes[top], nodes[bottom]));
-      const c = midNode(run);
+      // (spec.at: its top or its bottom -- the plate's 150 mm, its edge a few cm from
+      // the tube's end -- else its middle)
+      const len = run.reduce((t, e) => t + dist(nodes[e.n1], nodes[e.n2]), 0);
+      const near = Math.min(0.25, 110 / len);
+      const c = midNode(run, spec.at === "top" ? near : spec.at === "bottom" ? 1 - near : 0.5);
       // From the front, square to the tube: the rearward push less its part along the tube.
       dir = norm(sub([1, 0, 0], mul(axis, axis[0])));
       contacts = [c];
       stamp = { center: sub(nodes[c], mul(dir, R + 20)), a: axis, b: norm(cross(dir, axis)), halfA: 75, halfB: 75 };
+    } else if (spec.kind === "lateral_side") {
+      // The front hoop's lateral (the A-pillar), pushed in from the side on its
+      // upper half -- a third of the way down from its top -- by a 250 mm plate
+      // along it: something striking the car's side high, at the windshield pillar.
+      if (!hasFrontHoop) return { error: "This cage has no front hoop, so no A-pillar tube." };
+      const run = aPillarElems(left);
+      if (run.reduce((t, e) => t + dist(nodes[e.n1], nodes[e.n2]), 0) < 150) return { error: "No slanted A-pillar tube on this side of the cage as drawn." };
+      const top = nodes[run[0].n1][2] > nodes[run[0].n2][2] ? run[0].n1 : run[0].n2;
+      const last = run[run.length - 1], bottom = nodes[last.n1][2] < nodes[last.n2][2] ? last.n1 : last.n2;
+      // (spec.at "middle": halfway down it instead)
+      const c = midNode(run, spec.at === "middle" ? 0.5 : 0.35);
+      dir = [0, s, 0];
+      let a = sub(norm(sub(nodes[top], nodes[bottom])), mul(dir, dot(norm(sub(nodes[top], nodes[bottom])), dir)));
+      a = Math.hypot(...a) > 0.2 ? norm(a) : [0, 0, 1];
+      contacts = [c];
+      stamp = { center: sub(nodes[c], mul(dir, R + 20)), a, b: norm(cross(dir, a)), halfA: 125, halfB: 125 };
     } else if (spec.kind === "dash") {
       const dash = opts.dashBar ? barNodes(opts.dashBar).filter(onSide) : [];
       if (!dash.length) return { error: "No dash bar on the cage as drawn." };
@@ -2267,7 +2290,14 @@
       let a = sub(axis, mul(dir, dot(axis, dir)));
       if (Math.hypot(...a) < 0.2) a = Math.abs(dir[2]) > 0.9 ? [1, 0, 0] : cross(dir, [0, 0, 1]);
       a = norm(a);
-      const b = norm(cross(dir, a));
+      let b = norm(cross(dir, a));
+      // (spec.rz: the plate turned that much around the push)
+      if (spec.rz) {
+        const t = (spec.rz * Math.PI) / 180, ca = Math.cos(t), sa = Math.sin(t);
+        const a2 = add(mul(a, ca), mul(b, sa));
+        b = add(mul(b, ca), mul(a, -sa));
+        a = a2;
+      }
       const halfA = Math.max(10, (spec.plateW || 450) / 2), halfB = Math.max(10, (spec.plateH || 250) / 2);
       const c = nodes[cn];
       const under = live.filter((n) => { const v = sub(nodes[n], c); return Math.abs(dot(v, a)) <= halfA && Math.abs(dot(v, b)) <= halfB; });
