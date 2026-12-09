@@ -3,7 +3,8 @@
 // model in its own colors, without the occupants or ghost bars, all from the
 // same angle:
 //   node tools/manual/driver.mjs tools/base-layout-images.mjs 1280 900
-// - images/base_structure_<253-1|253-2|253-3|half_rollcage|halo>.png
+// - images/base_structure_<253-1|253-2|253-3|half_rollcage|halo|wrc27>.png (wrc27: the card's
+//   WRC27 style cage choice, a 253-3 with its middle hoop)
 // (ORBIT=<theta>,<phi> tries another angle.)
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,7 +13,7 @@ const here = dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")
 const W = (ms) => `await new Promise(r => setTimeout(r, ${ms}));`;
 const BTN = `const btn = (re) => [...document.querySelectorAll('button, a.btn')].find(b => re.test(b.textContent.trim()) && b.offsetParent);`;
 const ORBIT = process.env.ORBIT ? process.env.ORBIT.split(",").map(Number) : [1.2, 1.1]; // from the right, slightly behind (as the first pictures)
-const LAYOUTS = [["253-1", "253-1"], ["253-2", "253-2"], ["253-3", "253-3"], ["half-rollcage", "half_rollcage"], ["halo", "halo"]];
+const LAYOUTS = [["253-1", "253-1"], ["253-2", "253-2"], ["253-3", "253-3"], ["half-rollcage", "half_rollcage"], ["halo", "halo"], ["wrc27", "wrc27"]];
 
 // The same crop as tools/choice-images.mjs: the bars showing plus a margin, on a 560x400 frame.
 const GRAB = readFileSync(join(here, "choice-images.mjs"), "utf8").match(/const GRAB = `([\s\S]*?)`;/)[1];

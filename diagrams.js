@@ -180,7 +180,7 @@
   // in style.css).
   // Bumped by tools/choice-images.mjs each time it redraws the pictures, so
   // browsers fetch the new ones instead of their cached copies.
-  const IMG_V = 18;
+  const IMG_V = 20;
   const wrapImg = (src) => `<img src="images/${src}?v=${IMG_V}" alt="" class="diagram-icon diagram-icon-photo">`;
 
   // ---- Base structure layout (253-1/253-2/253-3/half rollcage) -- real
@@ -191,6 +191,7 @@
   D["253-3"] = wrapImg("base_structure_253-3.png");
   D["half-rollcage"] = wrapImg("base_structure_half_rollcage.png");
   D["halo"] = wrapImg("base_structure_halo.png");
+  D["wrc27"] = wrapImg("base_structure_wrc27.png");
   // The 4 roof corner gussets on a 253-3 (as ghost bars), drawn from the 3D
   // model by tools/roof-corner-gussets-image.mjs.
   D["roof-corner-gussets"] = wrapImg("roof_corner_gussets.png");

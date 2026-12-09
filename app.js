@@ -6953,7 +6953,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
 
   function elementSummary(elm, answer) {
     if (elm.evaluationType === "choice") {
-      const opt = (elm.options || []).find((o) => o.id === answer.value);
+      const opt = (choiceOptions(elm) || []).find((o) => o.id === shownChoice(elm, answer.value));
       const sill = sillChoiceField(elm);
       const sillVal = (answer.extra || {}).sill_bar;
       if (opt && sill && extraFieldApplies(sill, opt.id) && (sillVal === "yes" || sillVal === "no")) return opt.label + (sillVal === "yes" ? " + sill bar" : ", no sill bar");
@@ -7093,7 +7093,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         }
         return rowGroups.get(rowId);
       };
-      elm.options.forEach((opt) => {
+      const shown = shownChoice(elm, answer.value);
+      choiceOptions(elm).forEach((opt) => {
         const group = groupFor(opt);
         const inputId = elm.id + "_" + opt.id;
         const radio = el("input", {
@@ -7105,7 +7106,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             // guarantee a main rollbar and 2 backstays by definition --
             // pre-select those (still shown/editable) rather than hiding
             // them outright.
-            if (elm.id === "main_structure_layout" && ["253-1", "253-2", "253-3", "halo", "half-rollcage"].includes(opt.id)) {
+            if (elm.id === "main_structure_layout" && ["253-1", "253-2", "253-3", "halo", "half-rollcage", "wrc27"].includes(opt.id)) {
               setAnswer("main_rollbar_present", { value: "yes" });
               setAnswer("backstays", { value: "yes" });
               // Clear any stale "Lateral rollbars" answer from a previous
@@ -7135,10 +7136,15 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             if (elm.id === "backstay_diagonals" && opt.id === "253-22" && !getAnswer("roof_bars").value) {
               setAnswer("roof_bars", { value: "253-14" });
             }
+            // (The WRC27 choice: a 253-3 with the WRC27 cage's parts; any other layout, without them.)
+            if (elm.id === "main_structure_layout") {
+              setAnswer("wrc27_cage", { value: opt.id === "wrc27" ? "yes" : "" });
+              if (opt.id === "wrc27") { setAnswer(elm.id, { value: "253-3" }); return; }
+            }
             setAnswer(elm.id, { value: opt.id });
           },
         });
-        radio.checked = answer.value === opt.id;
+        radio.checked = shown === opt.id;
         const unavailableReason = optionUnavailableReason(opt);
         if (unavailableReason) radio.disabled = true;
         const diagramHtml = opt.diagram && window.DIAGRAMS && window.DIAGRAMS[opt.diagram] ? window.DIAGRAMS[opt.diagram] : null;
@@ -7153,7 +7159,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         const optionLabel = el(
           "label",
           Object.assign(
-            { class: "choice-option" + (answer.value === opt.id ? " selected" : "") + (unavailableReason ? " unavailable" : ""), for: inputId },
+            { class: "choice-option" + (shown === opt.id ? " selected" : "") + (unavailableReason ? " unavailable" : ""), for: inputId },
             unavailableReason ? { title: unavailableReason } : {}
           ),
           [
@@ -10517,7 +10523,21 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   const WRC27_GUSSET_FILES = ["left", "right"].flatMap((s) => ["lateral roof front", "lateral roof rear", "lateral side front", "lateral side rear", "crossing rear", "front V tip", "253-14 tip", "253-22 tip",
     "roof corner outer", "roof corner inner", "253-7 top across", "253-7 top leg"]
     .map((k) => "WRC27 gusset " + k + " " + s + ".stl"));
-  function isWrc27Cage() { return getAnswer("wrc27_cage").value === "yes"; }
+  function isWrc27Cage() { return getAnswer("wrc27_cage").value === "yes" && getAnswer("main_structure_layout").value === "253-3"; }
+  // The Base structure layout card's own WRC27 choice, under Other design: a 253-3 (its answer)
+  // with "wrc27_cage" -- not a layout of its own, so every rule about a 253-3 holds for it.
+  const WRC27_LAYOUT_OPTION = { id: "wrc27", row: "other", label: "WRC27 style cage", diagram: "wrc27", outcome: "pass",
+    detail: "A 253-3 with a vertical middle hoop on its own feet, crossing the roof between the front and main hoops: 253-14 cut in half where it crosses it, and a V from there to the windshield bar's middle. Modeled on the WRC27 cars' cages, to compare with in Part 9." };
+  function choiceOptions(elm) {
+    if (elm.id !== "main_structure_layout") return elm.options;
+    const i = elm.options.findIndex((o) => o.id === "none");
+    return elm.options.slice(0, i).concat([WRC27_LAYOUT_OPTION], elm.options.slice(i));
+  }
+  // (the layout picked, as the card shows it: the WRC27 choice for a 253-3 with "wrc27_cage")
+  function shownChoice(elm, value) {
+    if (elm.id === "main_structure_layout" && value === "253-3" && getAnswer("wrc27_cage").value === "yes") return "wrc27";
+    return value;
+  }
   function computeCageColors() {
     const colors = {};
     const owner = {};
@@ -10885,10 +10905,12 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       colors[WRC27_HOOP_FILE] = CAGE_COLOR.main;
       owner[WRC27_HOOP_FILE] = "main_structure_layout";
       // (its feet: the main hoop's design -- the plate as the main hoop's is drawn, and its other parts)
-      WRC27_FOOT_FILES.forEach((f) => { colors[f] = colors["Foot main rollbar " + (/left/.test(f) ? "left" : "right") + ".stl"] || CAGE_COLOR.foot; owner[f] = "mounting_feet_design"; });
+      WRC27_FOOT_FILES.forEach((f) => { colors[f] = colors["Foot main rollbar " + (/left/.test(f) ? "left" : "right") + ".stl"] || "hidden"; owner[f] = "mounting_feet_design"; });
       WRC27_FOOT_EXTRAS.forEach(([src, f]) => { colors[f] = colors[src] || "hidden"; owner[f] = "mounting_feet_design"; });
       // (253-22's tip gussets with a 253-22)
-      WRC27_GUSSET_FILES.filter((f) => !/253-22|roof corner|253-7/.test(f) || (/253-22/.test(f) && getAnswer("backstay_diagonals").value === "253-22")).forEach((f) => { colors[f] = CAGE_COLOR.gussetTaco; });
+      // (those on 253-14 and its V with 253-14; 253-22's with a 253-22)
+      const roof14 = getAnswer("roof_bars").value === "253-14";
+      WRC27_GUSSET_FILES.filter((f) => /lateral/.test(f) || (/crossing|V tip|253-14 tip/.test(f) && roof14) || (/253-22/.test(f) && getAnswer("backstay_diagonals").value === "253-22")).forEach((f) => { colors[f] = CAGE_COLOR.gussetTaco; });
       ["left", "right"].forEach((side) => {
         // (253-7's top gussets, each side of the diagonal whose top end is on this side -- with that diagonal)
         const diag = side === "left" ? MAIN_DIAG_TOP_LEFT_FILE : MAIN_DIAG_TOP_RIGHT_FILE;
@@ -12222,6 +12244,22 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       gussetOffsets: r.gussetOffsets, gussetTris: r.gussetTris });
     loadTestShown = true;
     syncLoadTestViewer(true, r.stamp ? h.name + ": where it pushes." : h.name + ": " + (r.error || "not on this cage."));
+    // (and the cage kept for comparison: the same plate, where it pushes on that one)
+    const kept = loadTestKeptCage();
+    if (kept && kept.geo && loadTestCompareEl && loadTestCompareEl.isConnected && window.CageView.showCompare) {
+      const kkey = [loadTestKey(h.spec), weightKg, "kept", loadTestKeptStamp()].join("|");
+      let kout = loadTestHoverCache.get(kkey);
+      if (!kout) {
+        kout = window.CageStress.compute({ tubes: kept.geo.tubes, feet: kept.geo.feet, sections: kept.sections, spec: h.spec,
+          opts: { weightKg, pillarGusset: kept.pillarGusset || { left: false, right: false }, gussets: kept.geo.gussetBoxes || [], preview: true } });
+        if (loadTestHoverCache.size > 80) loadTestHoverCache.clear();
+        loadTestHoverCache.set(kkey, kout);
+      }
+      const kr = kout.result || {};
+      window.CageView.showCompare(loadTestCompareEl, kout.curves && kout.curves.length ? { curves: kout.curves, frames: null, stamp: kr.stamp || null, fixed: kr.fixed || [], marks: [], scale: 1,
+        limit: kr.stamp ? kr.limit : 0, fia: kr.fia, fileColors: loadTestFileColors(kept), gussets: loadTestGussetMeshes(loadTestKept),
+        gussetOffsets: kr.gussetOffsets, gussetTris: kr.gussetTris } : loadTestKeptRestSpec());
+    }
   }
   // The kept cage as the load test takes it, nothing pushed: its view's spec
   // (no test on the model yet, or none run on it) -- or null.
@@ -12994,9 +13032,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       el("div", { class: "load-test-library-bar" }, [
         el("button", { class: "btn small load-test-go", disabled: !cage || !selected, onclick: runAllLoadTests }, ["Run the " + selected + " selected test" + (selected === 1 ? "" : "s")]),
         el("button", { class: "btn small secondary", onclick: () => pick(tests.map((t) => t.id), true) }, ["Select all"]),
+        el("button", { class: "btn small secondary", onclick: () => pick(tests.map((t) => t.id), false) }, ["Select none"]),
         el("button", { class: "btn small secondary", title: "Only the FIA's own tests (its main rollbar, front rollbar and side load tests)",
           onclick: () => { loadTestSetSelected(tests.filter((t) => !isFia(t)).map((t) => t.id), false); pick(tests.filter(isFia).map((t) => t.id), true); } }, ["FIA tests only"]),
-        el("button", { class: "btn small secondary", onclick: () => pick(tests.map((t) => t.id), false) }, ["Select none"]),
         loadTestAllFresh() ? el("button", { class: "btn small secondary", onclick: () => { state.loadTestLibEdit = false; render(); } }, ["Back to the results"]) : null,
       ]),
       ...groups.map((g) => {
