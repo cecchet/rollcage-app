@@ -1261,8 +1261,6 @@
           endsAt.get(n).push({ i, k: elems[i].n1 === n ? 0 : 1, bi, dir: norm(sub(nodes[m], nodes[n])) });
         });
       });
-      const joined = (x, y) => y !== x && y.bi !== x.bi && (dot(x.dir, y.dir) < -0.9 ||
-        (frame.sameTube && frame.sameTube(bars[x.bi].file, bars[y.bi].file)));
       endsAt.forEach((list, n) => {
         if (fixedSet.has(n) || (barsAt.get(n) || new Set()).size < 2) return;
         // The tube running on through here, its axis: one passing through
@@ -1274,6 +1272,11 @@
           const ns = bars[bi].nodes || [], j = ns.indexOf(n);
           if (j > 0 && j < ns.length - 1) chord = norm(sub(nodes[ns[j + 1]], nodes[ns[j - 1]]));
         });
+        // (2 ends in line are one tube drawn in 2 pieces only where nothing
+        // runs on through there: a roof rail and a backstay meeting at the main
+        // hoop's corner, nearly in line, are each welded onto the hoop)
+        const joined = (x, y) => y !== x && y.bi !== x.bi && ((!chord && dot(x.dir, y.dir) < -0.9) ||
+          (frame.sameTube && frame.sameTube(bars[x.bi].file, bars[y.bi].file)));
         const pieces = (x) => list.filter((y) => y !== x && list.some((z) => joined(y, z)));
         list.forEach((x) => {
           if (list.some((y) => joined(x, y))) return;
@@ -1307,9 +1310,15 @@
       const Z = (e.D ** 3 - d ** 3) / 6 * b;
       e.cap = [e.n1, e.n2].map((n, k) => {
         // (a gusseted joint: the weld no longer the weak point -- see markGussets)
-        const weld = isWeld(n) && !(e.gusset && e.gusset[k]);
-        const end = weld && endWeld.has(ei + ":" + k);
-        const w = weld ? m.weld * (end ? END_WELD : 1) : 1;
+        const atJoint = isWeld(n) && !(e.gusset && e.gusset[k]);
+        const end = atJoint && endWeld.has(ei + ":" + k);
+        // (The weld itself: a tube's end welded onto another (END_WELD) or onto
+        // a foot's plate. A tube running on through the joint -- the other
+        // tube's end welded to its side, or 2 pieces of one bent tube, a halo's
+        // U at its corner -- has the weld's heat-affected strength, but bends
+        // as far as a plain tube before it tears.)
+        const weld = end || (atJoint && fixedSet.has(n));
+        const w = atJoint ? m.weld * (end ? END_WELD : 1) : 1;
         const A0 = Math.PI / 4 * (e.D ** 2 - d ** 2);
         return { Mp: Z * m.yield * w, Np: e.sec.A * m.yield * w, rot: (end ? END_WELD_ROTATION : weld ? WELD_HINGE_ROTATION : HINGE_ROTATION) * m.duct, weld,
           Vp: end ? (2 * A0 / Math.PI) * (m.yield / Math.sqrt(3)) * w : 0, chord: end ? endWeld.get(ei + ":" + k) : null };
@@ -1399,6 +1408,22 @@
           e.kt = e.kl.map((row, i) => row.map((v, j) => v + kg[i][j]));
         } else e.kt = null;
         e.kc = null;
+      });
+    }
+    // The elements no longer tied to anything that holds the cage (a foot, or
+    // the stamp pushing it): joined through elements whole at both ends; one
+    // broken at an end hangs on its other end's node.
+    function looseElems() {
+      const parent = new Int32Array(nodes.length).map((_, i) => i);
+      const find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+      elems.forEach((e) => { if (!e.removed && !e.broken[0] && !e.broken[1]) parent[find(e.n1)] = find(e.n2); });
+      const grounded = new Set();
+      fixed.forEach((n) => grounded.add(find(n)));
+      contacts.forEach((n) => { if (eng.has(n)) grounded.add(find(n)); });
+      return elems.filter((e) => {
+        if (e.removed) return false;
+        const n = !e.broken[0] ? e.n1 : !e.broken[1] ? e.n2 : -1;
+        return n < 0 || !grounded.has(find(n));
       });
     }
     // One linear solve of the cage as it is now: load vector F, and the
@@ -1724,6 +1749,20 @@
               marks.push({ kind: "rupture", node, bar: e.bar, weld: e.cap[ev.k].weld, why: ev.why });
             }
           });
+          // A piece a break cut loose from the cage (a tube broken at both its
+          // welds): nothing holds it, so it'd swing about at every step and take
+          // the steps' movement -- dropped, left where it broke.
+          if (found.some(([amount, ev]) => amount <= within && ev.type === "rupture")) {
+            const loose = looseElems();
+            if (loose.length) {
+              const looseNode = new Set();
+              loose.forEach((x) => { x.removed = true; x.fTot.fill(0); x.kc = null; looseNode.add(x.n1); looseNode.add(x.n2); });
+              // (what the break shed onto its own loose nodes goes with it)
+              const held = new Set();
+              elems.forEach((x) => { if (x.removed) return; if (!x.broken[0]) held.add(x.n1); if (!x.broken[1]) held.add(x.n2); });
+              looseNode.forEach((n) => { if (held.has(n) || dofOf[n] < 0) return; for (let c = 0; c < 6; c++) unbalanced[dofOf[n] + c] = 0; });
+            }
+          }
           if (anyUnbalanced) {
             if (depth > 30) { stopped = true; why = "depth"; return false; }
             // (The stamp held where it is while that redistributes.)
