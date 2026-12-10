@@ -11843,8 +11843,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // { [test id]: false } for the ones not selected -- every test selected by default).
   // custom: { file, fileLabel, point (mm, the model's axes), az, el (where the
   // push comes from: az 0 the front, 90 the left, -90 the right, 180 the rear;
-  // el 90 the top, -90 the bottom), plate, plateW, plateH (mm), forceMode
-  // "weight" (factor x w) or "daN" (daN) }.
+  // el 90 the top, -90 the bottom), plate, plateW, plateH (mm), center
+  // ("middle": the plate slid across to the cage's middle; else on the point
+  // picked), forceMode "weight" (factor x w) or "daN" (daN) }.
   const LOAD_TEST_CUSTOM_KEY = "rollcage-app-custom-load-tests";
   const LOAD_TEST_SELECTION_KEY = "rollcage-app-load-test-selection";
   const LOAD_TEST_PLATES = [["small", "Small", 100, 100], ["medium", "Medium", 250, 250], ["fia", "FIA", 450, 250], ["custom", "Custom size", null, null]];
@@ -11886,6 +11887,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const [w, h] = loadTestCustomDims(c);
     const s = { kind: "custom", id: c.id || null, file: c.file || null, fileLabel: c.fileLabel || "", point: c.point || null,
       ...loadTestCustomAngles(c), dir: loadTestCustomDir(c), plate: c.plate || "fia", plateW: w, plateH: h, forceMode: c.forceMode === "daN" ? "daN" : "weight" };
+    // (only when it's across the cage: a test saved before keeps its key)
+    if (c.center === "middle") s.center = "middle";
     if (s.forceMode === "daN") s.daN = c.daN > 0 ? c.daN : 5000; else s.factor = c.factor > 0 ? c.factor : 3.5;
     return s;
   }
@@ -12824,7 +12827,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       case "side_impact": return "3.5 × " + w + " daN pushed in on the " + side + " door bars by a vertical bar where they cross, from the sill bar to the top door bar.";
       case "strut": return "3.5 × " + w + " daN pushing the " + side + " strut tower, where the 253-25 or the transverse dash bars reach it, " + ({ side: "in from the side", top: "down from the top", bottom: "up from the bottom" }[spec.from] || "from the front") + ", the cage's feet and the other strut tower fixed.";
       case "custom": return (spec.daN > 0 ? spec.daN.toLocaleString("en-US") + " daN" : spec.factor + " × " + w + " daN") + " pushed on the " + (spec.fileLabel || "tube picked") +
-        " at the point picked, " + loadTestCustomFromText(spec) + ", by a " + spec.plateW + " × " + spec.plateH + " mm plate" + (spec.rz ? "" : " (its long side along the tube)") + ": a custom test.";
+        (spec.center === "middle" ? " level with the point picked, " : " at the point picked, ") + loadTestCustomFromText(spec) + ", by a " + spec.plateW + " × " + spec.plateH + " mm plate" +
+        (spec.rz ? "" : " (" + spec.plateW + " mm along the tube)") + (spec.center === "middle" ? ", centered across the cage" : "") + ": a custom test.";
       case "foot": return "3.5 × " + w + " daN pushing the " + foot + " foot " + (spec.from === "bottom" ? "up from the bottom" : "in " + (spec.from === "side" ? "from the side" : spec.from === "45" ? "at 45°, " + along + " and the side" : along)) + ", the other feet fixed.";
       default: return "";
     }
@@ -14014,6 +14018,15 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         el("input", { type: "number", min: "20", max: "2000", step: "10", value: String(h), class: "load-test-num", "aria-label": "Plate width, mm", onchange: (e) => setC({ plateH: Math.max(20, parseFloat(e.target.value) || 250) }) }),
         el("span", { class: "load-test-muted" }, [" mm (along the tube × across)"]),
       ]) : null,
+    ])]);
+    // (where the plate sits: on the point, or slid across to the cage's middle -- over both sides at once)
+    const mid = c.center === "middle";
+    rows.push(["Centered", el("div", { class: "load-test-controls" }, [
+      el("div", { class: "load-test-seg" }, [
+        btn("On the point picked", () => setC({ center: null }), !mid),
+        btn("Across the cage", () => setC({ center: "middle" }), mid, "The plate slid across the car to the cage's middle, level with the point picked: across the roof, it pushes on both sides at once"),
+      ]),
+      mid ? el("span", { class: "load-test-muted" }, ["Make the plate wide enough across to reach the tubes on both sides: a custom size."]) : null,
     ])]);
     const preset = loadTestCustomPreset(c);
     // (the angles: from a push straight down -- presets, then each angle by slider, number or -/+)

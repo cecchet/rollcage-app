@@ -61,8 +61,10 @@
   // (2A/pi of its wall, at fy/sqrt 3) at the weld's strength -- tears it
   // there, bent or not. (A plate pushing a tube just short of its end
   // weld -- an A-pillar struck at its top, under a halo's corner -- sends
-  // it all across that weld.) A tube running through a joint keeps its
-  // wall all round: it bends rather than shears.
+  // it all across that weld.) Only what pushes along the tube it's welded
+  // onto, though: the end is coped round that tube, so pushed across it, it
+  // bears on it (a halo's pillar pressing on the halo's bend). A tube
+  // running through a joint keeps its wall all round: it bends rather than shears.
   // A buckled tube's share of its buckling load it still carries: it bows
   // and shortens from there, but it's still there -- welded at its ends,
   // bending -- not gone, and like a plastic hinge (which keeps its moment) it
@@ -1246,7 +1248,7 @@
     // with it (a tube the model draws in 2 pieces), or one the cage declares
     // the same bent tube (frame.sameTube(fileA, fileB): a halo's windshield
     // bar and its sides, one U).
-    const endWeld = new Map(); // "elemIndex:k" -> true
+    const endWeld = new Map(); // "elemIndex:k" -> the axis of the tube it's welded onto there (null: none to bear on)
     {
       const endsAt = new Map(); // node -> [{ e, i, k, dir }] (elements at the end of their bar there)
       bars.forEach((b, bi) => {
@@ -1259,12 +1261,29 @@
           endsAt.get(n).push({ i, k: elems[i].n1 === n ? 0 : 1, bi, dir: norm(sub(nodes[m], nodes[n])) });
         });
       });
+      const joined = (x, y) => y !== x && y.bi !== x.bi && (dot(x.dir, y.dir) < -0.9 ||
+        (frame.sameTube && frame.sameTube(bars[x.bi].file, bars[y.bi].file)));
       endsAt.forEach((list, n) => {
         if (fixedSet.has(n) || (barsAt.get(n) || new Set()).size < 2) return;
+        // The tube running on through here, its axis: one passing through
+        // (its neighbours either side), else 2 pieces of one tube ending here
+        // (in line, or a bend's 2 legs: the bend's axis at its apex).
+        let chord = null;
+        (barsAt.get(n) || new Set()).forEach((bi) => {
+          if (chord) return;
+          const ns = bars[bi].nodes || [], j = ns.indexOf(n);
+          if (j > 0 && j < ns.length - 1) chord = norm(sub(nodes[ns[j + 1]], nodes[ns[j - 1]]));
+        });
+        const pieces = (x) => list.filter((y) => y !== x && list.some((z) => joined(y, z)));
         list.forEach((x) => {
-          const carriesOn = list.some((y) => y !== x && y.bi !== x.bi && (dot(x.dir, y.dir) < -0.9 ||
-            (frame.sameTube && frame.sameTube(bars[x.bi].file, bars[y.bi].file))));
-          if (!carriesOn) endWeld.set(x.i + ":" + x.k, true);
+          if (list.some((y) => joined(x, y))) return;
+          let c = chord;
+          if (!c) {
+            const ps = pieces(x);
+            const y = ps[0], z = y && ps.find((q) => joined(y, q));
+            if (y && z) c = norm(sub(y.dir, z.dir));
+          }
+          endWeld.set(x.i + ":" + x.k, c && isFinite(c[0]) ? c : null);
         });
       });
     }
@@ -1293,7 +1312,7 @@
         const w = weld ? m.weld * (end ? END_WELD : 1) : 1;
         const A0 = Math.PI / 4 * (e.D ** 2 - d ** 2);
         return { Mp: Z * m.yield * w, Np: e.sec.A * m.yield * w, rot: (end ? END_WELD_ROTATION : weld ? WELD_HINGE_ROTATION : HINGE_ROTATION) * m.duct, weld,
-          Vp: end ? (2 * A0 / Math.PI) * (m.yield / Math.sqrt(3)) * w : 0 };
+          Vp: end ? (2 * A0 / Math.PI) * (m.yield / Math.sqrt(3)) * w : 0, chord: end ? endWeld.get(ei + ":" + k) : null };
       });
       e.breakStretch = BREAK_STRAIN * m.duct;
     });
@@ -1589,7 +1608,13 @@
             }
             // (an end weld sheared off: see END_WELD)
             if (cap.Vp) {
-              const v = (d) => Math.hypot(e.fTot[o + 1] + d * p.f[o + 1], e.fTot[o + 2] + d * p.f[o + 2]) - cap.Vp;
+              // (its shear force, global; only along the tube it's welded onto, if any)
+              const v = (d) => {
+                const f1 = e.fTot[o + 1] + d * p.f[o + 1], f2 = e.fTot[o + 2] + d * p.f[o + 2];
+                if (!cap.chord) return Math.hypot(f1, f2) - cap.Vp;
+                const ax = e.axes, c = cap.chord;
+                return Math.abs((ax[1][0] * f1 + ax[2][0] * f2) * c[0] + (ax[1][1] * f1 + ax[2][1] * f2) * c[1] + (ax[1][2] * f1 + ax[2][2] * f2) * c[2]) - cap.Vp;
+              };
               if (v(0) >= 0) note(0, { type: "rupture", e, k, why: "shear" });
               else if (v(remaining) >= 0) {
                 let lo = 0, hi = remaining;
@@ -2334,7 +2359,10 @@
       // centered on a point picked on a tube (spec.file, spec.point, mm),
       // pushed along spec.dir. It bears first on whatever's foremost under it
       // (the tube picked, or one in front of it), then on each tube further
-      // in as it reaches it, like the tree.
+      // in as it reaches it, like the tree. (spec.center "middle": the plate
+      // slid across the car, in its own plane, to the cage's middle -- a plate
+      // across the roof, over both sides at once; the tube picked only sets
+      // where along the car, and how high, it sits.)
       const label = spec.fileLabel || String(spec.file || "").replace(/\.stl$/i, "");
       if (!spec.file || !spec.point) return { error: "Pick a point on a tube of the cage: click it on the 3D model." };
       const bi = bars.findIndex((b) => b.file === spec.file);
@@ -2375,12 +2403,19 @@
         a = a2;
       }
       const halfA = Math.max(10, (spec.plateW || 450) / 2), halfB = Math.max(10, (spec.plateH || 250) / 2);
-      const c = nodes[cn];
+      let c = nodes[cn];
+      if (spec.center === "middle") {
+        // (between the feet: a single diagonal doesn't move the middle)
+        const fx = frame.fixed || [], ym = fx.length ? fx.reduce((t, n) => t + nodes[n][1], 0) / fx.length : yMid;
+        const shift = [0, ym - c[1], 0];
+        c = add(c, sub(shift, mul(dir, dot(shift, dir))));
+      }
       const under = live.filter((n) => { const v = sub(nodes[n], c); return Math.abs(dot(v, a)) <= halfA && Math.abs(dot(v, b)) <= halfB; });
       // (a tube up to 10 cm in front of the one picked is hit first; up to 25 cm
       // behind it, reached as it goes in -- not a tube further ahead, nor the far side of the car)
       const depth = (n) => dot(sub(nodes[n], c), dir);
       const near = under.filter((n) => depth(n) >= -100 && depth(n) <= 250);
+      if (!near.length) return { error: "No tube under the plate: make it bigger, or pick a point nearer where it should push." };
       const h = Math.min(...near.map(depth));
       contacts = near.filter((n) => depth(n) <= h + 30);
       pending = near.filter((n) => depth(n) > h + 30).map((n) => [n, depth(n) - h]);
