@@ -48,6 +48,14 @@
   // (A tube kinks a long way before it tears -- crash pictures show 30 degrees and
   // more; a weld tears sooner.)
   const HINGE_ROTATION = 0.6, WELD_HINGE_ROTATION = 0.3, BREAK_STRAIN = 0.1;
+  // A tube whose end is welded onto another one (coped, a cluster joint: a
+  // door bar onto the pillar, the windshield bar onto the front hoop's
+  // corner, a halo's pillar under the halo's bend) passes all it carries
+  // through that one weld round its end: weaker than the tube (END_WELD of
+  // the weld's strength) and quicker to tear (END_WELD_ROTATION) than a tube
+  // running on through the joint, which only has the other tube's end
+  // welded to its side.
+  const END_WELD = 0.8, END_WELD_ROTATION = 0.2;
   // A buckled tube's share of its buckling load it still carries: it bows
   // and shortens from there, but it's still there -- welded at its ends,
   // bending -- not gone, and like a plastic hinge (which keeps its moment) it
@@ -1225,7 +1233,35 @@
     const degree = new Map();
     elems.forEach((e) => [e.n1, e.n2].forEach((n) => degree.set(n, (degree.get(n) || 0) + 1)));
     const isWeld = (n) => fixedSet.has(n) || (barsAt.get(n) || new Set()).size > 1;
-    elems.forEach((e) => {
+    // Each element end where its tube ends, welded onto another tube there
+    // (see END_WELD) -- not on a foot (welded to the plate), nor where
+    // another piece of the same tube carries on: one ending there too in line
+    // with it (a tube the model draws in 2 pieces), or one the cage declares
+    // the same bent tube (frame.sameTube(fileA, fileB): a halo's windshield
+    // bar and its sides, one U).
+    const endWeld = new Map(); // "elemIndex:k" -> true
+    {
+      const endsAt = new Map(); // node -> [{ e, i, k, dir }] (elements at the end of their bar there)
+      bars.forEach((b, bi) => {
+        const ns = b.nodes || [];
+        if (ns.length < 2) return;
+        [[ns[0], ns[1]], [ns[ns.length - 1], ns[ns.length - 2]]].forEach(([n, m]) => {
+          const i = elems.findIndex((e) => e.bar === bi && ((e.n1 === n && e.n2 === m) || (e.n2 === n && e.n1 === m)));
+          if (i < 0) return;
+          if (!endsAt.has(n)) endsAt.set(n, []);
+          endsAt.get(n).push({ i, k: elems[i].n1 === n ? 0 : 1, bi, dir: norm(sub(nodes[m], nodes[n])) });
+        });
+      });
+      endsAt.forEach((list, n) => {
+        if (fixedSet.has(n) || (barsAt.get(n) || new Set()).size < 2) return;
+        list.forEach((x) => {
+          const carriesOn = list.some((y) => y !== x && y.bi !== x.bi && (dot(x.dir, y.dir) < -0.9 ||
+            (frame.sameTube && frame.sameTube(bars[x.bi].file, bars[y.bi].file))));
+          if (!carriesOn) endWeld.set(x.i + ":" + x.k, true);
+        });
+      });
+    }
+    elems.forEach((e, ei) => {
       e.axes = localAxes(nodes[e.n1], nodes[e.n2]);
       e.L = dist(nodes[e.n1], nodes[e.n2]);
       e.sec = sectionProps(e.D, e.t);
@@ -1246,8 +1282,9 @@
       e.cap = [e.n1, e.n2].map((n, k) => {
         // (a gusseted joint: the weld no longer the weak point -- see markGussets)
         const weld = isWeld(n) && !(e.gusset && e.gusset[k]);
-        const w = weld ? m.weld : 1;
-        return { Mp: Z * m.yield * w, Np: e.sec.A * m.yield * w, rot: (weld ? WELD_HINGE_ROTATION : HINGE_ROTATION) * m.duct, weld };
+        const end = weld && endWeld.has(ei + ":" + k);
+        const w = weld ? m.weld * (end ? END_WELD : 1) : 1;
+        return { Mp: Z * m.yield * w, Np: e.sec.A * m.yield * w, rot: (end ? END_WELD_ROTATION : weld ? WELD_HINGE_ROTATION : HINGE_ROTATION) * m.duct, weld };
       });
       e.breakStretch = BREAK_STRAIN * m.duct;
     });
@@ -2348,7 +2385,7 @@
       if (pe.length) boosted.push(name);
     });
     const gusseted = markGussets(frame, opts.gussets || []);
-    const fr = Object.assign({}, frame, { fixed, rotFixed, bonded, slides });
+    const fr = Object.assign({}, frame, { fixed, rotFixed, bonded, slides, sameTube: opts.sameTube || null });
     const lin = solveStamp(fr, contacts, dir, force);
     if (lin.error) return lin;
     const elastic = lin.stampMove;
@@ -2458,6 +2495,12 @@
     dashBar: (file) => /dash bar|^Transverse bar/i.test(file),
     // (the dash bar itself, without the transverse bars)
     dashOwn: (file) => /dash bar/i.test(file),
+    // (2 pieces of one bent tube meeting at a corner: a halo's windshield bar
+    // and its sides, the U over the roof -- the pillars welded under it)
+    sameTube: (a, b) => {
+      const halo = (f) => /^Halo (left|right)\.stl$/.test(f), wind = (f) => /^Transverse member/.test(f);
+      return (halo(a) && wind(b)) || (wind(a) && halo(b));
+    },
   };
   // A whole load test, from the model's geometry: { result, curves, frames }.
   function compute(job) {
