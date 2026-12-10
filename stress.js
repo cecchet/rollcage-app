@@ -56,6 +56,13 @@
   // running on through the joint, which only has the other tube's end
   // welded to its side.
   const END_WELD = 0.8, END_WELD_ROTATION = 0.2;
+  // ...and it shears off: what crosses that weld sideways (the tube's shear
+  // force there) beyond its shear strength -- the tube's plastic shear
+  // (2A/pi of its wall, at fy/sqrt 3) at the weld's strength -- tears it
+  // there, bent or not. (A plate pushing a tube just short of its end
+  // weld -- an A-pillar struck at its top, under a halo's corner -- sends
+  // it all across that weld.) A tube running through a joint keeps its
+  // wall all round: it bends rather than shears.
   // A buckled tube's share of its buckling load it still carries: it bows
   // and shortens from there, but it's still there -- welded at its ends,
   // bending -- not gone, and like a plastic hinge (which keeps its moment) it
@@ -1284,7 +1291,9 @@
         const weld = isWeld(n) && !(e.gusset && e.gusset[k]);
         const end = weld && endWeld.has(ei + ":" + k);
         const w = weld ? m.weld * (end ? END_WELD : 1) : 1;
-        return { Mp: Z * m.yield * w, Np: e.sec.A * m.yield * w, rot: (end ? END_WELD_ROTATION : weld ? WELD_HINGE_ROTATION : HINGE_ROTATION) * m.duct, weld };
+        const A0 = Math.PI / 4 * (e.D ** 2 - d ** 2);
+        return { Mp: Z * m.yield * w, Np: e.sec.A * m.yield * w, rot: (end ? END_WELD_ROTATION : weld ? WELD_HINGE_ROTATION : HINGE_ROTATION) * m.duct, weld,
+          Vp: end ? (2 * A0 / Math.PI) * (m.yield / Math.sqrt(3)) * w : 0 };
       });
       e.breakStretch = BREAK_STRAIN * m.duct;
     });
@@ -1576,6 +1585,16 @@
                 let lo = 0, hi = remaining;
                 for (let it = 0; it < 40; it++) { const mid = (lo + hi) / 2; if (over(mid) >= 0) hi = mid; else lo = mid; }
                 note(hi, { type: "hinge", e, k });
+              }
+            }
+            // (an end weld sheared off: see END_WELD)
+            if (cap.Vp) {
+              const v = (d) => Math.hypot(e.fTot[o + 1] + d * p.f[o + 1], e.fTot[o + 2] + d * p.f[o + 2]) - cap.Vp;
+              if (v(0) >= 0) note(0, { type: "rupture", e, k, why: "shear" });
+              else if (v(remaining) >= 0) {
+                let lo = 0, hi = remaining;
+                for (let it = 0; it < 40; it++) { const mid = (lo + hi) / 2; if (v(mid) >= 0) hi = mid; else lo = mid; }
+                note(hi, { type: "rupture", e, k, why: "shear" });
               }
             }
             if (hinged) {
