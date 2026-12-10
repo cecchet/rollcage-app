@@ -13336,7 +13336,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             el("button", { class: "btn small secondary", title: "Delete this section and its tests", onclick: stop(() => loadTestDeleteSection(g.where)) }, ["Delete"]),
           ]) : null]),
         g.user && !g.tests.length ? el("p", { class: "load-test-muted load-test-library-empty" }, ["No tests yet: Add a test, or import someone's section."]) : null,
-        ...g.tests.map((t) => el("div", { class: "load-test-library-item",
+        ...g.tests.map((t) => el("div", { class: "load-test-library-item no-check",
           // (pointed at: where it pushes, on the model)
           onmouseenter: () => loadTestHoverSet(t), onmouseleave: () => loadTestHoverSet(null) }, [
           el("span", { class: "load-test-all-num" }, [t.num]),
@@ -13362,8 +13362,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const groups = loadTestGroups(tests);
     const d = loadTestSims(), sim = d.list.find((x) => x.id === d.active);
     const selected = tests.filter((t) => loadTestIsSelected(t.id)).length;
-    // (the FIA's own tests: its main rollbar, front rollbar and side load tests)
-    const isFia = (t) => !t.custom && !!(window.CageStress.TESTS[t.spec.kind] || {}).fia;
+    // (its tests only, till Edit the tests: then every test in the library, a checkbox each)
+    const editing = !!state.loadTestSimEdit;
     state.loadTestSimOpen = state.loadTestSimOpen || {};
     const pick = (ids, on) => { loadTestSetSelected(ids, on); render(); };
     const save = () => { loadTestSaveSims(d); render(); };
@@ -13373,9 +13373,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     return el("div", { class: "load-test-all load-test-library load-test-sim" }, [
       el("div", { class: "load-test-sim-head" }, [
         el("span", { class: "load-test-row-label" }, ["Simulation"]),
-        el("select", { "aria-label": "Simulation", onchange: (e) => { d.active = e.target.value; save(); } },
+        el("select", { "aria-label": "Simulation", onchange: (e) => { d.active = e.target.value; state.loadTestSimEdit = false; save(); } },
           d.list.map((x) => el("option", { value: x.id, selected: x.id === d.active }, [x.name + " (" + (x.tests || []).length + ")"]))),
-        el("button", { class: "btn small secondary", title: "A new simulation, no test picked yet", onclick: () => { const name = ask("Name of the new simulation:", ""); if (!name) return; const x = { id: loadTestNewId("sim_"), name: loadTestFreeName(name, d.list.map((y) => y.name)), tests: [] }; d.list.push(x); d.active = x.id; save(); } }, ["New…"]),
+        el("button", { class: "btn small secondary", title: "A new simulation, its tests to pick", onclick: () => { const name = ask("Name of the new simulation:", ""); if (!name) return; const x = { id: loadTestNewId("sim_"), name: loadTestFreeName(name, d.list.map((y) => y.name)), tests: [] }; d.list.push(x); d.active = x.id; state.loadTestSimEdit = true; save(); } }, ["New…"]),
         el("button", { class: "btn small secondary", onclick: () => { const name = ask("New name for this simulation:", sim.name); if (name && name !== sim.name) { sim.name = loadTestFreeName(name, d.list.filter((y) => y !== sim).map((y) => y.name)); save(); } } }, ["Rename…"]),
         el("button", { class: "btn small secondary", title: "A copy of it, to change", onclick: () => { const x = { id: loadTestNewId("sim_"), name: loadTestFreeName(sim.name + " (copy)", d.list.map((y) => y.name)), tests: (sim.tests || []).slice() }; d.list.push(x); d.active = x.id; save(); } }, ["Duplicate"]),
         el("button", { class: "btn small secondary", title: "Save it to a file -- with its own tests -- to share it", onclick: () => loadTestExportSim(sim) }, ["Export"]),
@@ -13385,14 +13385,28 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       ]),
       el("div", { class: "load-test-library-bar" }, [
         el("button", { class: "btn load-test-go load-test-play", disabled: !cage || !selected, title: cage ? "Run its tests on this cage, at their reference load" : "", onclick: runAllLoadTests }, ["▶ Run the simulation (" + selected + " test" + (selected === 1 ? "" : "s") + ")"]),
-        el("button", { class: "btn small secondary", onclick: () => pick(tests.map((t) => t.id), true) }, ["Select all"]),
+        editing ? el("button", { class: "btn small", title: "Back to its tests only", onclick: () => { state.loadTestSimEdit = false; render(); } }, ["Done"])
+          : el("button", { class: "btn small secondary", title: "Pick its tests from the whole test library", onclick: () => { state.loadTestSimEdit = true; render(); } }, ["Edit the tests"]),
+        editing ? el("button", { class: "btn small secondary", onclick: () => pick(tests.map((t) => t.id), true) }, ["Select all"]) : null,
         // (none selected: every section folded too)
-        el("button", { class: "btn small secondary", onclick: () => { state.loadTestSimOpen = Object.fromEntries(groups.map((g) => [g.where, false])); pick(tests.map((t) => t.id), false); } }, ["Select none"]),
-        el("button", { class: "btn small secondary", title: "Only the FIA's own tests (its main rollbar, front rollbar and side load tests)",
-          onclick: () => { loadTestSetSelected(tests.filter((t) => !isFia(t)).map((t) => t.id), false); pick(tests.filter(isFia).map((t) => t.id), true); } }, ["FIA tests only"]),
+        editing ? el("button", { class: "btn small secondary", onclick: () => { state.loadTestSimOpen = Object.fromEntries(groups.map((g) => [g.where, false])); pick(tests.map((t) => t.id), false); } }, ["Select none"]) : null,
       ]),
-      el("p", { class: "load-test-muted" }, ["Pick its tests from the test library. Simulations are kept in this browser, for every " + NOUN + "; the same tests go in the test report (PDF)."]),
-      ...groups.map((g) => {
+      el("p", { class: "load-test-muted" }, [editing
+        ? "Tick the tests it runs, from the whole test library. Simulations are kept in this browser, for every " + NOUN + "; the same tests go in the test report (PDF)."
+        : selected ? "The tests it runs -- Edit the tests to change them." : "No tests in it yet: Edit the tests to pick them from the test library."]),
+      // (Not editing: its own tests only, each section with some -- read only, pointed at to see where it pushes.)
+      ...(editing ? [] : groups.filter((g) => g.tests.some((t) => loadTestIsSelected(t.id))).map((g) => {
+        const mine = g.tests.filter((t) => loadTestIsSelected(t.id));
+        return el("details", { class: "load-test-all-group" + (g.user ? " load-test-user-section" : ""), open: state.loadTestSimOpen[g.where] !== false,
+          ontoggle: (e) => { state.loadTestSimOpen[g.where] = e.target.open; } }, [
+          el("summary", {}, [el("strong", {}, [g.num + ". " + g.where]), " ", el("span", { class: "load-test-muted" }, [mine.length + " test" + (mine.length === 1 ? "" : "s")])]),
+          ...mine.map((t) => el("div", { class: "load-test-library-item no-check", onmouseenter: () => loadTestHoverSet(t), onmouseleave: () => loadTestHoverSet(null) }, [
+            el("span", { class: "load-test-all-num" }, [t.num]),
+            el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : ""), loadTestArticleLink(t.spec.kind, " ")]),
+          ])),
+        ]);
+      })),
+      ...(!editing ? [] : groups.map((g) => {
         const on = g.tests.filter((t) => loadTestIsSelected(t.id)).length;
         const all = g.tests.length && on === g.tests.length;
         const groupBox = el("input", { type: "checkbox", checked: all, disabled: !g.tests.length, "aria-label": "Select all the " + g.where + " tests",
@@ -13410,7 +13424,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : ""), loadTestArticleLink(t.spec.kind, " ")]),
           ])),
         ]);
-      }),
+      })),
     ]);
   }
   // Results: none yet for this cage (or out of date with its design).
