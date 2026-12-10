@@ -2026,19 +2026,39 @@
       dir = norm(sub([1, 0, 0], mul(axis, axis[0])));
       contacts = [c];
       stamp = { center: sub(nodes[c], mul(dir, R + 20)), a: axis, b: norm(cross(dir, axis)), halfA: 75, halfB: 75 };
+    } else if (spec.kind === "lateral_side" && spec.at !== "middle") {
+      // The upper lateral -- the roof's side rail, from the front hoop's top
+      // corner back to the main hoop's -- pushed in from the side at its
+      // middle by a 250 mm plate along it: something striking the car's side
+      // high, above the door.
+      if (!hasFrontHoop) return { error: "This cage has no front hoop, so no roof rail." };
+      const fc = frontCorner(left);
+      const mainTop = hoop.filter(onSide).sort((a, b) => (nodes[b][2] + 0.5 * outward(b)) - (nodes[a][2] + 0.5 * outward(a)))[0];
+      if (fc == null || mainTop == null) return { error: "No roof rail on this side of the cage as drawn." };
+      const A = nodes[fc], Bm = nodes[mainTop], P = mul(add(A, Bm), 0.5);
+      const along = norm(sub(Bm, A));
+      // (the rail's node nearest its middle: on this side, between the 2 corners, at the roof's height)
+      const len = dist(A, Bm);
+      const onRail = live.filter((n) => onSide(n) && Math.abs(dot(sub(nodes[n], A), along) - len / 2) < len / 2 - 50 && Math.abs(nodes[n][2] - P[2]) < 150);
+      if (!onRail.length) return { error: "No roof rail on this side of the cage as drawn." };
+      const c = onRail.sort((x, y) => dist(nodes[x], P) - dist(nodes[y], P))[0];
+      dir = [0, s, 0];
+      let a = sub(along, mul(dir, dot(along, dir)));
+      a = Math.hypot(...a) > 0.2 ? norm(a) : [1, 0, 0];
+      contacts = [c];
+      stamp = { center: sub(nodes[c], mul(dir, R + 20)), a, b: norm(cross(dir, a)), halfA: 125, halfB: 125 };
     } else if (spec.kind === "lateral_side") {
-      // The front hoop's lateral (the A-pillar), pushed in from the side on its
-      // upper half -- a third of the way down from its top -- by a 250 mm plate
-      // along it: something striking the car's side high, at the windshield pillar.
+      // (at: "middle") The A-pillar, pushed in from the side halfway down it,
+      // by a 250 mm plate along it.
       if (!hasFrontHoop) return { error: "This cage has no front hoop, so no A-pillar tube." };
       const run = aPillarElems(left);
       if (run.reduce((t, e) => t + dist(nodes[e.n1], nodes[e.n2]), 0) < 150) return { error: "No slanted A-pillar tube on this side of the cage as drawn." };
       const top = nodes[run[0].n1][2] > nodes[run[0].n2][2] ? run[0].n1 : run[0].n2;
       const last = run[run.length - 1], bottom = nodes[last.n1][2] < nodes[last.n2][2] ? last.n1 : last.n2;
-      // (spec.at "middle": halfway down it instead)
-      const c = midNode(run, spec.at === "middle" ? 0.5 : 0.35);
+      const c = midNode(run, 0.5);
       dir = [0, s, 0];
-      let a = sub(norm(sub(nodes[top], nodes[bottom])), mul(dir, dot(norm(sub(nodes[top], nodes[bottom])), dir)));
+      const ax = norm(sub(nodes[top], nodes[bottom]));
+      let a = sub(ax, mul(dir, dot(ax, dir)));
       a = Math.hypot(...a) > 0.2 ? norm(a) : [0, 0, 1];
       contacts = [c];
       stamp = { center: sub(nodes[c], mul(dir, R + 20)), a, b: norm(cross(dir, a)), halfA: 125, halfB: 125 };
