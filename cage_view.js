@@ -4014,10 +4014,22 @@
         gg.setAttribute("position", new THREE.BufferAttribute(p, 3));
         gg.computeVertexNormals();
         const mesh = new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ color: GUSSET_COLOR, side: THREE.DoubleSide }));
-        // (the nearest point along a tube: which curve, which point)
-        let best = null, bd = Infinity;
-        curves.forEach((c, ci) => c.base.forEach((b, k) => { const d = (b[0] - cx) ** 2 + (b[1] - cy) ** 2 + (b[2] - cz) ** 2; if (d < bd) { bd = d; best = [ci, k]; } }));
-        mesh.userData = { at: best };
+        // (each corner moving with the tube point nearest it -- a gusset across
+        // 2 tubes, or along a bent one, stays on them -- among the tube points
+        // within reach of the gusset; a big mesh (holes of its own): the nearest
+        // point to its middle, the whole of it moving with it)
+        const near = [];
+        curves.forEach((c, ci) => c.base.forEach((b, k) => { const d = (b[0] - cx) ** 2 + (b[1] - cy) ** 2 + (b[2] - cz) ** 2; if (d < 600 * 600) near.push([ci, k, b]); }));
+        const closest = (x, y, z) => {
+          let best = null, bd = Infinity;
+          (near.length ? near : curves.flatMap((c, ci) => c.base.map((b, k) => [ci, k, b]))).forEach(([ci, k, b]) => { const d = (b[0] - x) ** 2 + (b[1] - y) ** 2 + (b[2] - z) ** 2; if (d < bd) { bd = d; best = [ci, k]; } });
+          return best;
+        };
+        const perVertex = n <= 64;
+        mesh.userData = { at: closest(cx, cy, cz), base: perVertex ? p.slice() : null,
+          who: perVertex ? Array.from({ length: n }, (_, i) => closest(p[i * 3] * 10, p[i * 3 + 1] * 10, p[i * 3 + 2] * 10)) : null };
+        // (a taco gusset's hole, as the model draws it -- see setHoles)
+        if (holeFiles.has(g.file)) installHole(mesh, g.file);
         group.add(mesh);
         return mesh;
       });
@@ -4187,9 +4199,17 @@
           gm.geometry.computeVertexNormals();
         });
         gussetMeshes.forEach((gm) => {
-          const at = gm.userData.at;
+          const { at, base, who } = gm.userData;
+          const dispAt = (a) => (fr ? fr.disp[a[0]] : curves[a[0]].disp)[a[1]];
+          if (base && who) {
+            const pa = gm.geometry.attributes.position;
+            for (let i = 0; i < who.length; i++) { const d = who[i] ? dispAt(who[i]) : [0, 0, 0]; pa.setXYZ(i, base[i * 3] + (s * d[0]) / 10, base[i * 3 + 1] + (s * d[1]) / 10, base[i * 3 + 2] + (s * d[2]) / 10); }
+            pa.needsUpdate = true;
+            gm.geometry.computeVertexNormals();
+            return;
+          }
           if (!at) return;
-          const d = (fr ? fr.disp[at[0]] : curves[at[0]].disp)[at[1]];
+          const d = dispAt(at);
           gm.position.set((s * d[0]) / 10, (s * d[1]) / 10, (s * d[2]) / 10);
         });
         posAttr.needsUpdate = true;

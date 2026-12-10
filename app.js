@@ -4903,8 +4903,6 @@
     } catch (e) { return q === "part9"; } // (storage blocked: the link itself)
   })();
   const LOAD_TEST_ON = !CFG.logbook && CFG.loadTestPart !== false && (CFG.loadTestPart === true || LOAD_TEST_BETA);
-  // (Shown only to reviewers so far: a note asking for their comments.)
-  const LOAD_TEST_IN_REVIEW = LOAD_TEST_ON && CFG.loadTestPart !== true;
   const PHASE_TITLES = {
     [VEHICLE_PHASE]: "Vehicle & pictures",
     1: "Rollcage design (bars & gussets)",
@@ -12489,9 +12487,30 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const rest = loadTestKept.rest;
     return { curves: rest.curves, frames: null, fixed: rest.fixed, marks: [], scale: 1, fileColors: loadTestFileColors(cage), gussets: loadTestGussetMeshes(loadTestKept) };
   }
+  // The current cage as the load test takes it, nothing pushed: in its tubing
+  // colors, as the kept cage and the results show it (not the checklist's
+  // colors) -- or null before it's been taken (no test run on it yet).
+  let loadTestCurrentRest = null; // { key, curves, fixed }
+  function loadTestCurrentRestSpec() {
+    const cage = loadTestRun && loadTestRun.cage;
+    if (!cage || !cage.geo || !window.CageStress) return null;
+    const key = loadTestGeoKey(cage.geo) + "|" + JSON.stringify(cage.sections);
+    if (!loadTestCurrentRest || loadTestCurrentRest.key !== key) {
+      try {
+        const frame = window.CageStress.buildFrame(cage.geo.tubes, cage.geo.feet, (file) => cage.sections[file] || {});
+        if (!frame.elems.length) return null;
+        const curves = window.CageStress.elementCurves(frame, { u: frame.nodes.map(() => [0, 0, 0]) }, 4);
+        loadTestCurrentRest = { key, curves, fixed: frame.fixed.map((n) => frame.nodes[n]) };
+      } catch (e) { return null; }
+    }
+    const rest = loadTestCurrentRest;
+    return { curves: rest.curves, frames: null, fixed: rest.fixed, marks: [], scale: 1, fileColors: loadTestFileColors(cage), gussets: loadTestGussetMeshes(cage) };
+  }
   // No test on the model: the cage as it is, and the kept cage as it is.
   function loadTestClearView() {
-    if (loadTestShown) { window.CageView.showStress(null); applyCageModel(); loadTestShown = false; }
+    const rest = state.activeTab === LOAD_TEST_PHASE ? loadTestCurrentRestSpec() : null;
+    if (rest) { window.CageView.showStress(rest); loadTestShown = true; }
+    else if (loadTestShown) { window.CageView.showStress(null); applyCageModel(); loadTestShown = false; }
     if (window.CageView.showCompare) window.CageView.showCompare(loadTestCompareEl, loadTestKeptRestSpec());
   }
   function loadTestDraw(scaleSetting) {
@@ -12717,7 +12736,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       if (lt.mode === "all" && loadTestAllStale() && loadTestRun && loadTestRun.result) {
         // (the cage as it's to be tested now -- its tubing picked, its legend -- for Run them again)
         loadTestRun = Object.assign({}, loadTestRun, { cage: { geo, sections, baseSections, pillarGusset, labels: loadTestLabels(geo) } });
-        shown();
+        // (its old result not drawn: the cage as it is, both cages, till it runs again)
+        loadTestClearView();
+        fillLoadTestResults();
         return;
       }
       loadTestBusy = true;
@@ -13168,6 +13189,103 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     });
     return svg;
   }
+  // The video's end card: the test's results as Part 9 shows them under the
+  // list -- each cage's result box (and, comparing, which does better) --
+  // drawn on the canvas from those boxes, in their colors. (x, y, w): where;
+  // f: the font size (px). Returns the height used; dry: measured only.
+  function loadTestDrawResultBox(ctx, box, x, y, w, f, dry) {
+    const pad = f * 0.7, inner = w - 2 * pad;
+    const colorOf = (e, d) => { const c = e ? getComputedStyle(e).color : ""; return c || d; };
+    const fontOf = (size, weight) => (weight || "400") + " " + Math.round(size) + "px system-ui, sans-serif";
+    // (text wrapped to the width, from an x offset on the first line; returns the last line's end)
+    const wrap = (text, x0, y0, size, weight, color, first) => {
+      ctx.font = fontOf(size, weight);
+      const words = text.split(/\s+/).filter(Boolean);
+      let line = "", cx = x0 + (first || 0), cy = y0, lh = size * 1.3;
+      const flush = (last) => { if (!dry && line) { ctx.fillStyle = color; ctx.fillText(line, cx, cy + lh / 2); } if (!last) { cy += lh; cx = x0; } line = ""; };
+      words.forEach((wd) => {
+        const t = line ? line + " " + wd : wd;
+        if (ctx.measureText(t).width > inner - (cx - x0) && line) { flush(false); line = wd; } else line = t;
+      });
+      const endX = cx + ctx.measureText(line).width;
+      flush(true);
+      return { y: cy + lh, endX, lineY: cy };
+    };
+    let cy = y + pad;
+    const x0 = x + pad;
+    ctx.textBaseline = "middle";
+    [...box.children].forEach((c) => {
+      if (c.classList.contains("load-test-cage-name")) {
+        cy = wrap(c.textContent, x0, cy, f * 1.05, "600", colorOf(c, "#e7eaee")).y + f * 0.15;
+      } else if (c.classList.contains("load-test-big")) {
+        const spans = [...c.children];
+        const big = spans[0], rest = spans.slice(1).map((e) => e.textContent).join("");
+        const r1 = wrap(big ? big.textContent : c.textContent, x0, cy, f * 1.6, "700", colorOf(big || c, "#e7eaee"));
+        cy = rest ? wrap(rest, x0, r1.lineY + (f * 1.6 - f) * 0.65, f, "400", colorOf(c, "#e7eaee"), r1.endX - x0 + f * 0.3).y : r1.y;
+        cy = Math.max(cy, r1.y);
+      } else if (c.classList.contains("load-test-meter")) {
+        const fill = c.firstElementChild, pct = fill ? parseFloat(fill.style.width) || 0 : 0, h = f * 0.45;
+        cy += f * 0.3;
+        if (!dry) {
+          ctx.fillStyle = getComputedStyle(c).backgroundColor || "#2b313b";
+          ctx.fillRect(x0, cy, inner, h);
+          ctx.fillStyle = fill ? getComputedStyle(fill).backgroundColor : "#22c55e";
+          ctx.fillRect(x0, cy, inner * Math.min(100, pct) / 100, h);
+        }
+        cy += h;
+      } else if (c.classList.contains("load-test-meter-labels")) {
+        const [a, b] = [...c.children];
+        ctx.font = fontOf(f * 0.75);
+        if (!dry) {
+          ctx.fillStyle = colorOf(c, "#9aa4b2");
+          if (a) ctx.fillText(a.textContent, x0, cy + f * 0.5);
+          if (b) { const t = b.textContent; ctx.fillText(t, x0 + inner - ctx.measureText(t).width, cy + f * 0.5); }
+        }
+        cy += f * 1.0;
+      } else {
+        // (a line of it: a mark's dot first, in its color)
+        const dot = c.querySelector(".load-test-dot");
+        let off = 0;
+        if (dot) {
+          if (!dry) { ctx.fillStyle = getComputedStyle(dot).backgroundColor; ctx.beginPath(); ctx.arc(x0 + f * 0.4, cy + f * 0.65, f * 0.35, 0, Math.PI * 2); ctx.fill(); }
+          off = f * 1.1;
+        }
+        cy = wrap(c.textContent.trim(), x0, cy + f * 0.25, f, "400", colorOf(c, "#e7eaee"), off).y;
+      }
+    });
+    const h = cy - y + pad;
+    if (!dry) {
+      const bc = getComputedStyle(box).borderTopColor;
+      ctx.strokeStyle = bc || "#3a414c";
+      ctx.lineWidth = Math.max(2, f * 0.1);
+      ctx.strokeRect(x, y, w, h);
+    }
+    return h;
+  }
+  // The end card over the views' last frame: each cage's box over its view
+  // (comparing: the verdict across the bottom), the text sized to fit.
+  function loadTestDrawEndCard(ctx, cols, H) {
+    const all = [...document.querySelectorAll("#loadTestResults .load-test-result-box")];
+    const verdict = all.find((b) => b.classList.contains("load-test-verdict"));
+    const boxes = all.filter((b) => b !== verdict).slice(0, cols.length);
+    if (!boxes.length) return;
+    ctx.fillStyle = "rgba(20,23,28,0.86)";
+    ctx.fillRect(0, 0, cols.reduce((m, c) => Math.max(m, c.x + c.w), 0), H);
+    const W = cols.reduce((m, c) => Math.max(m, c.x + c.w), 0);
+    const margin = H * 0.04;
+    // (the biggest font, from 1/22 of the height down, that fits everything)
+    let f = H / 22, layout = null;
+    for (let i = 0; i < 12; i++) {
+      const hs = boxes.map((b, j) => loadTestDrawResultBox(ctx, b, cols[j].x + margin, margin, cols[j].w - 2 * margin, f, true));
+      const vh = verdict ? loadTestDrawResultBox(ctx, verdict, margin, 0, W - 2 * margin, f, true) : 0;
+      const top = Math.max(...hs);
+      if (margin + top + (verdict ? margin * 0.6 + vh : 0) + margin <= H || f < 9) { layout = { top, vh }; break; }
+      f *= 0.88;
+    }
+    if (!layout) layout = { top: 0, vh: 0 };
+    boxes.forEach((b, j) => loadTestDrawResultBox(ctx, b, cols[j].x + margin, margin, cols[j].w - 2 * margin, f, false));
+    if (verdict) loadTestDrawResultBox(ctx, verdict, margin, margin + layout.top + margin * 0.6, W - 2 * margin, f, false);
+  }
   async function recordLoadTestVideo() {
     const CV = window.CageView;
     if (loadTestRecording) { loadTestRecording.stop(); return; }
@@ -13199,15 +13317,17 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const css = getComputedStyle(document.documentElement);
     const colorOf = (v, d) => (css.getPropertyValue(v) || "").trim() || d;
     const curColor = colorOf("--cage-current", "#2563eb"), keptColor = colorOf("--cage-kept", "#db2777");
-    let raf = 0;
+    let raf = 0, endCard = false;
     const draw = () => {
       const cv = CV.stressCanvases();
       ctx.fillStyle = "#14171c";
       ctx.fillRect(0, 0, out.width, out.height);
       const views = [[cv.main, curName, curColor]].concat(comparing && cv.compare ? [[cv.compare, keptName, keptColor]] : []);
       let x = 0;
+      const cols = [];
       views.forEach(([c, name, color]) => {
         const w = Math.round((c.width / c.height) * H);
+        cols.push({ x, w });
         if (c.width && c.height) ctx.drawImage(c, x, 0, w, H);
         if (comparing) {
           ctx.font = "600 " + Math.round(22 * k) + "px system-ui, sans-serif";
@@ -13222,6 +13342,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         }
         x += w;
       });
+      // (at the end: the results, over the last frame)
+      if (endCard) loadTestDrawEndCard(ctx, cols, H);
       if (logo && logo.complete && logo.naturalWidth) {
         ctx.globalAlpha = 0.8;
         ctx.drawImage(logo, out.width - 60 * k, 10 * k, 50 * k, 50 * k);
@@ -13261,6 +13383,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       }
       ctl("pause");
       if (!stopNow) await wait(1500);
+      // (then the results, a few seconds -- longer comparing: more to read)
+      if (!stopNow) { endCard = true; await wait(comparing ? 7000 : 5000); }
     } finally {
       if (rec.state !== "inactive") rec.stop();
       await stopped;
@@ -13465,6 +13589,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (While they run: only the test running, under its section's title -- the
     // list, to click on, once they're all done.)
     const focus = busy ? busy.tests[busy.i] : state.loadTestAllFocus ? tests.find((t) => sameLoadTest(cur, t.spec)) : null;
+    // (the settings changed since they ran: their results hidden)
+    const staleAll = !busy && loadTestAllStale();
     return el("div", { class: "load-test-all" }, [
       el("p", { class: "load-test-sim-name" }, ["Simulation: ", el("strong", {}, [(busy ? busy.simName : loadTestAll.simName) || "Tests"])]),
       busy ? el("p", { class: "load-test-all-running" }, ["Running test " + (busy.i + 1) + " of " + busy.n + (two ? ", on both cages" : "") + "…"])
@@ -13473,7 +13599,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       // (Out of date -- the car weight or a tubing changed: still shown, the test picked too, to change
       // more first; nothing runs till Run them again.)
       (loadTestStaleDrawn = !busy && loadTestAllStale()) ? el("div", { class: "load-test-stale" }, [
-        el("span", {}, ["The car weight or the tubing tested with has changed since these results were run: they're out of date. Change anything else you want, then run them again."]),
+        el("span", {}, ["The car weight or the tubing tested with has changed: the results are hidden until the tests run again with it. Change anything else you want first."]),
         el("button", { class: "btn small load-test-go", onclick: runAllLoadTests }, ["Run them again"]),
       ]) : null,
       !busy && !focus ? el("div", { class: "load-test-library-bar" }, [
@@ -13497,7 +13623,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         // (passing tests with a tube damaged -- bent for good or worse -- counted apart, in amber)
         const done = g.tests.filter((t) => t.r && !t.r.error), fail = done.filter(failed).length, hurt = done.filter((t) => loadTestDamage(t.r)).length, pass = done.length - fail - hurt;
         const kdone = two ? g.tests.filter((t) => t.kr && !t.kr.error) : [], kfail = kdone.filter((t) => failedR(t.kr)).length, khurt = kdone.filter((t) => loadTestDamage(t.kr)).length, kpass = kdone.length - kfail - khurt;
-        const counts = (p, h, f, cls) => el("span", { class: "load-test-all-counts" + (cls ? " " + cls : "") }, [
+        // (out of date -- the settings changed since: no counts, no results, till they run again)
+        const counts = (p, h, f, cls) => staleAll ? el("span", { class: "load-test-all-counts load-test-muted" + (cls ? " " + cls : "") }, ["not run with these settings"]) : el("span", { class: "load-test-all-counts" + (cls ? " " + cls : "") }, [
           el("span", { class: "load-test-all-count ok" }, [p + " pass"]), el("span", { class: "load-test-muted" }, [" / "]),
           h ? el("span", { class: "load-test-all-count warn", title: "Within the deflection limit, but a tube bends for good (or breaks, or buckles)" }, [h + " damaged"]) : null,
           h ? el("span", { class: "load-test-muted" }, [" / "]) : null,
@@ -13515,8 +13642,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
               el("span", { class: "load-test-all-num" }, [t.num]), name,
               el("span", { class: "load-test-all-head" }, [running ? "Running…" : ""]), el("span", {}),
             ]);
-            const headOf = (r) => (r.error ? r.error : r.collapsed ? "Holds at most " + loadTestDaN(r.peak) : r.deflection.toFixed(1) + " mm");
-            const statusOf = (r) => { const st = loadTestReportStatus(r); return el("span", { class: "load-test-all-status " + st.kind }, [st.text]); };
+            const headOf = (r) => (staleAll ? "--" : r.error ? r.error : r.collapsed ? "Holds at most " + loadTestDaN(r.peak) : r.deflection.toFixed(1) + " mm");
+            const statusOf = (r) => { if (staleAll) return el("span", { class: "load-test-all-status load-test-muted" }, ["Run them again to see its results"]); const st = loadTestReportStatus(r); return el("span", { class: "load-test-all-status " + st.kind }, [st.text]); };
             const on = !busy && sameLoadTest(cur, t.spec);
             // (the one shown: the previous and next tests run, to step through the results without the list)
             const ran = tests.filter((x) => x.r && (!two || x.kr)), at = ran.indexOf(t);
@@ -13947,19 +14074,16 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       el("button", { class: "btn small" + (value === id ? "" : " secondary"), onclick: () => set({ [key]: id }) }, [label])));
     const panel = el("div", { class: "panel load-test-part" });
     panel.appendChild(el("h2", {}, [PHASE_LABELS[LOAD_TEST_PHASE]]));
-    if (LOAD_TEST_IN_REVIEW) panel.appendChild(el("p", { class: "load-test-review-note" }, [
-      el("strong", {}, ["In review: "]), "this part is only shown to the people reviewing it, before it's released to everyone. Please send your comments, and anything that looks wrong, to ",
-      el("a", { href: "mailto:info@frogracing.us?subject=" + encodeURIComponent("Load test simulations review") }, ["info@frogracing.us"]), ".",
-    ]));
     panel.appendChild(el("p", { class: "safety-score-disclaimer load-test-disclaimer" }, ["Disclaimer: these load tests are for illustration only. They're a simplified model of the cage as drawn, to compare designs -- not real simulations or load tests. They don't certify a cage, and they don't predict how it behaves in a crash."]));
-    panel.appendChild(el("p", { class: "load-test-muted load-test-fia-ref" }, ["The FIA's own static load tests are defined in the ",
+    const all = lt.mode === "all";
+    const view = all ? loadTestViewNow() : "library";
+    // (where the tests come from: in the test library only)
+    if (all && view === "library") panel.appendChild(el("p", { class: "load-test-muted load-test-fia-ref" }, ["The FIA's own static load tests are defined in the ",
       el("a", { href: FIA_SAFETY_CAGE_REGS_URL, target: "_blank", rel: "noopener" }, ["FIA 2026 Homologation Regulations for Safety Cages (27.03.2026)"]),
       ", Art. 2.2: the main rollbar (Art. 2.2.1), front rollbar (Art. 2.2.2) and side load (Art. 2.2.3) tests. The WRC27 crash scenarios are modeled on the FIA's dynamic crash tests for the next World Rally cars."]));
     // 3 views, as tabs: the test library (its tests, by section -- a new one
     // set up from there), the simulations (sets of them, each run with ▶), and
     // the results of the last one run (and its PDF report).
-    const all = lt.mode === "all";
-    const view = all ? loadTestViewNow() : "library";
     const tab = (id, label) => el("button", { class: "btn small load-test-tab" + (view === id ? "" : " secondary"), "aria-pressed": view === id ? "true" : "false", disabled: !!loadTestAllBusy,
       onclick: () => {
         Object.assign(lt, { mode: "all", forceRatio: 1, toFailure: false });
@@ -13970,11 +14094,12 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         render();
       } }, [label]);
     panel.appendChild(el("div", { class: "load-test-report-row load-test-tabs" }, [tab("library", "Test library"), tab("simulation", "Simulations"), tab("results", "Results")]));
-    panel.appendChild(el("p", { class: "load-test-intro" }, [!all
+    const intro = !all
       ? "Set up a test: pick a point on a tube of the 3D model, the plate, where the load comes from and the force, then save it to a section of the test library -- simulations pick their tests from there."
       : view === "results" ? "Each test at its reference load. FIA test forces are based on the weight of the car."
-      : view === "simulation" ? "A simulation is a set of tests from the test library, run together with ▶. FIA test forces are based on the weight of the car."
-      : "The tests a simulation can run, by section."]));
+      : view === "simulation" ? "A simulation is a set of tests from the test library to run together in a batch."
+      : null;
+    if (intro) panel.appendChild(el("p", { class: "load-test-intro" }, [intro]));
     // (a new test is a custom one: the standard loads are all in the library already)
     if (!all) lt.group = "custom";
     const rows = [];
@@ -14143,6 +14268,18 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   function fillLoadTestResults() {
     const box = document.getElementById("loadTestResults");
     if (!box) return;
+    // (The settings changed since the results ran: none shown till they run again.)
+    if (state.loadTest && state.loadTest.mode === "all" && !loadTestAllBusy && loadTestAllStale()) {
+      box.innerHTML = "";
+      box.appendChild(el("p", { class: "load-test-muted" }, ["The car weight or the tubing tested with has changed since this test ran: run the tests again to see its results."]));
+      syncLoadTestViewer(true, "Settings changed: run the tests again to see the results.");
+      const info = document.getElementById("loadTestKeptInfo");
+      if (info) info.textContent = "";
+      // (the tubing legend still there: more of it can be changed before running them again)
+      const tub = document.getElementById("loadTestTubing");
+      if (tub) { tub.innerHTML = ""; if (loadTestRun && loadTestRun.cage) tub.appendChild(loadTestTubingLegend()); }
+      return;
+    }
     // (Running them all, or none run yet: no old result standing below the list.)
     // (Nor before a test is picked from the results: the model shows none.)
     if (!loadTestShowsOne()) {
@@ -15200,6 +15337,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
 
   function render() {
     failingGussetCache = null;
+    // (The footer: in Part 9, where to report a problem instead of the rules' sources.)
+    const footRules = document.getElementById("footerRules"), footLoad = document.getElementById("footerLoadTest");
+    if (footRules && footLoad) { const lt = state.activeTab === LOAD_TEST_PHASE; footRules.hidden = lt; footLoad.hidden = !lt; }
     pictureDifferenceCount = 0; // (set again if Part 1's differences panel renders)
     // The library's "Currently editing" snapshot is taken once per opening: whatever closed
     // the library (Start a new rollcage, opening a saved one...), the next opening takes a new one.
