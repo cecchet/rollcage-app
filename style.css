@@ -325,6 +325,12 @@ div.load-test-all-item:not(.running):not(.pending) { cursor: default; }
 .load-test-all-nav { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .load-test-stale { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 8px; padding: 8px 10px; border: 1px solid #d97706; border-radius: 8px; background: rgba(217, 119, 6, 0.12); }
 .load-test-stale span { flex: 1 1 260px; }
+.load-test-tabs .load-test-tab { min-width: 7.5em; }
+.load-test-sim-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 0 8px; }
+.load-test-sim-head select { max-width: 20em; }
+.load-test-play { font-weight: 600; }
+.load-test-sim-name { margin: 2px 0 6px; }
+.load-test-all-group summary .load-test-library-actions { margin-left: 8px; display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .load-test-angles { display: flex; flex-direction: column; gap: 6px; }
 .load-test-angle-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .load-test-angle-name { font-weight: 600; min-width: 1.2em; }

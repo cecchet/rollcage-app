@@ -3161,7 +3161,7 @@
       el("h2", { id: "whatsNewTitle" }, ["Load test simulations"]),
       el("p", {}, ["The new " + partName(LOAD_TEST_PHASE) + " pushes on your cage as the 3D model draws it, like the FIA's load tests, and shows how far it gives way, where it bends and whether it breaks."]),
       el("ul", { class: "whats-new-list" }, [
-        el("li", {}, [el("strong", {}, ["Test library"]), ": select the tests to run (all of them, or the FIA's only) and replay each step by step. ", el("strong", {}, ["Add a new test"]), " sets up your own: where to push, the force or push to failure."]),
+        el("li", {}, [el("strong", {}, ["Test library"]), ": every test, by section -- add your own in sections of your own, and share them as files. ", el("strong", {}, ["Simulations"]), ": sets of tests, run with ▶. ", el("strong", {}, ["Results"]), ": each test replayed step by step, and the PDF report."]),
         el("li", {}, [el("strong", {}, ["Compare two cages"]), ": keep the current cage, change it or pick one from the library, and see both under the same load, with a summary of why they differ."]),
         el("li", {}, [el("strong", {}, ["Run all simulations"]), ": every test at once, pass or fail, and a ", el("strong", {}, ["test report (PDF)"]), " (also in the library: Simulation test PDF report)."]),
       ]),
@@ -11912,15 +11912,69 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // (A test not picked either way yet: selected -- except the WRC27 crash
   // scenarios, added later, which wait to be selected.)
   const loadTestOffByDefault = (id) => /"kind":"wrc_/.test(id);
-  function loadTestIsSelected(id) {
-    const v = loadTestStored(LOAD_TEST_SELECTION_KEY, {})[id];
-    return v === undefined ? !loadTestOffByDefault(id) : v !== false;
+  // ---- Simulations: named sets of the library's tests, run together ----
+  // (LOAD_TEST_SIMS_KEY: { active: id, list: [{ id, name, tests: [test ids] }] }) --
+  // the first time, made from the tests selected before (LOAD_TEST_SELECTION_KEY),
+  // with the FIA's own tests and the WRC27 crash scenarios as 2 more.
+  const LOAD_TEST_SIMS_KEY = "rollcage-app-load-test-simulations";
+  const loadTestNewId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  function loadTestSeedSims() {
+    const all = loadTestLibraryTests(null);
+    const old = loadTestStored(LOAD_TEST_SELECTION_KEY, {});
+    const was = (id) => { const v = old[id]; return v === undefined ? !loadTestOffByDefault(id) : v !== false; };
+    const fia = (t) => !t.custom && !!((window.CageStress && window.CageStress.TESTS[t.spec.kind]) || {}).fia;
+    const mine = { id: loadTestNewId("sim_"), name: "My simulation", tests: all.filter((t) => was(t.id)).map((t) => t.id) };
+    return { active: mine.id, list: [mine,
+      { id: loadTestNewId("sim_"), name: "FIA tests", tests: all.filter(fia).map((t) => t.id) },
+      { id: loadTestNewId("sim_"), name: "WRC27 crash scenarios", tests: all.filter((t) => /^wrc_/.test(t.spec.kind)).map((t) => t.id) }] };
   }
+  function loadTestSims() {
+    let d = loadTestStored(LOAD_TEST_SIMS_KEY, null);
+    if (!d || !Array.isArray(d.list) || !d.list.length) { d = loadTestSeedSims(); loadTestStore(LOAD_TEST_SIMS_KEY, d); }
+    if (!d.list.some((x) => x.id === d.active)) d.active = d.list[0].id;
+    return d;
+  }
+  function loadTestSaveSims(d) { loadTestStore(LOAD_TEST_SIMS_KEY, d); }
+  function loadTestActiveSim() { const d = loadTestSims(); return d.list.find((x) => x.id === d.active); }
+  // (a name not taken yet: "Rally tests", else "Rally tests (2)"...)
+  function loadTestFreeName(name, taken) {
+    if (!taken.includes(name)) return name;
+    let n = 2;
+    while (taken.includes(name + " (" + n + ")")) n++;
+    return name + " (" + n + ")";
+  }
+  // The active simulation's tests: the ones run, and in the report.
+  function loadTestIsSelected(id) { return (loadTestActiveSim().tests || []).includes(id); }
   function loadTestSetSelected(ids, on) {
-    const sel = loadTestStored(LOAD_TEST_SELECTION_KEY, {});
-    ids.forEach((id) => { if (on) { if (loadTestOffByDefault(id)) sel[id] = true; else delete sel[id]; } else sel[id] = false; });
-    loadTestStore(LOAD_TEST_SELECTION_KEY, sel);
+    const d = loadTestSims(), sim = d.list.find((x) => x.id === d.active);
+    const set = new Set(sim.tests || []);
+    ids.forEach((id) => (on ? set.add(id) : set.delete(id)));
+    sim.tests = [...set];
+    loadTestSaveSims(d);
   }
+  // ---- The test library's own sections, for the user's tests ----
+  // (LOAD_TEST_SECTIONS_KEY: their names, in order; each custom test has its
+  // section's name -- none: LOAD_TEST_DEFAULT_SECTION.)
+  const LOAD_TEST_SECTIONS_KEY = "rollcage-app-load-test-sections";
+  const LOAD_TEST_DEFAULT_SECTION = "My tests";
+  function loadTestSections() {
+    const stored = loadTestStored(LOAD_TEST_SECTIONS_KEY, []);
+    const list = Array.isArray(stored) ? stored.filter((x) => typeof x === "string" && x) : [];
+    loadTestCustomTests().forEach((t) => { const sec = t.section || LOAD_TEST_DEFAULT_SECTION; if (!list.includes(sec)) list.push(sec); });
+    if (!list.length) list.push(LOAD_TEST_DEFAULT_SECTION);
+    return list;
+  }
+  function loadTestSaveSections(list) { loadTestStore(LOAD_TEST_SECTIONS_KEY, list); }
+  // Where Part 9 is: the test library, the simulations, or the results (and
+  // what it opens on: the results when there are some for this cage, else the simulations).
+  function loadTestViewNow() {
+    if (loadTestAllBusy) return "results";
+    const v = state.loadTestView;
+    if (v === "library" || v === "simulation" || v === "results") return v;
+    return loadTestAllUsable() ? "results" : "simulation";
+  }
+  function loadTestNotResults() { return loadTestViewNow() !== "results"; }
+  function loadTestSetView(v) { state.loadTestView = v; state.loadTestAllFocus = false; }
   // Saves the custom test being edited (as a new one, or over the one it came from).
   function loadTestSaveCustom(name, asNew) {
     const lt = state.loadTest, c = lt.custom;
@@ -11928,70 +11982,156 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const list = loadTestCustomTests();
     const keep = Object.assign({}, c);
     delete keep.id;
+    const section = lt.customSection || LOAD_TEST_DEFAULT_SECTION;
     const existing = !asNew && c.id ? list.find((t) => t.id === c.id) : null;
-    if (existing) { existing.name = name; existing.custom = keep; }
-    else { c.id = "ct_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); list.push({ id: c.id, name, custom: keep }); }
+    if (existing) { existing.name = name; existing.custom = keep; existing.section = section; }
+    else { c.id = loadTestNewId("ct_"); list.push({ id: c.id, name, section, custom: keep }); }
     loadTestStore(LOAD_TEST_CUSTOM_KEY, list);
+    if (!loadTestSections().includes(section)) loadTestSaveSections(loadTestSections().concat([section]));
     lt.customName = name;
-    // (a new one selected in the library -- and back there, where the tests run)
-    loadTestSetSelected(["custom:" + c.id], true);
+    // (back to the test library, its section open -- a simulation picks it from there)
     Object.assign(lt, { mode: "all", forceRatio: 1, toFailure: false });
+    loadTestSetView("library");
+    state.loadTestLibOpen = state.loadTestLibOpen || {};
+    state.loadTestLibOpen[section] = true;
     if (state.loadTestPicking) loadTestStopPick();
     render();
+  }
+  // (and out of every simulation)
+  function loadTestDropFromSims(testIds) {
+    const d = loadTestSims();
+    d.list.forEach((sim) => { sim.tests = (sim.tests || []).filter((id) => !testIds.includes(id)); });
+    loadTestSaveSims(d);
   }
   function loadTestDeleteCustom(id) {
     const list = loadTestCustomTests().filter((t) => t.id !== id);
     loadTestStore(LOAD_TEST_CUSTOM_KEY, list);
+    loadTestDropFromSims(["custom:" + id]);
     const lt = state.loadTest;
     if (lt && lt.custom && lt.custom.id === id) delete lt.custom.id;
     render();
   }
-  // Custom tests to a file, to share them: [{ name, custom }] (the point is on
-  // the 3D model, the same for every cage). Brought in by loadTestImportCustom.
-  const LOAD_TEST_CUSTOM_FORMAT = "rollcage-app-custom-load-tests";
-  function loadTestExportCustom(list, name) {
-    const data = { format: LOAD_TEST_CUSTOM_FORMAT, version: 1, tests: list.map((t) => ({ name: t.name || "Custom test", custom: t.custom })) };
+  // A section of the test library: added, renamed, or deleted with its tests.
+  function loadTestNewSection() {
+    const name = (window.prompt("Name of the new section (e.g. Road racing tests, Rally tests):", "") || "").trim().slice(0, 80);
+    if (!name) return;
+    const secs = loadTestSections();
+    if (secs.includes(name)) { window.alert("There's already a section named \"" + name + "\"."); return; }
+    loadTestSaveSections(secs.concat([name]));
+    state.loadTestLibOpen = state.loadTestLibOpen || {};
+    state.loadTestLibOpen[name] = true;
+    render();
+  }
+  function loadTestRenameSection(old) {
+    const name = (window.prompt("New name for the section \"" + old + "\":", old) || "").trim().slice(0, 80);
+    if (!name || name === old) return;
+    const secs = loadTestSections();
+    if (secs.includes(name)) { window.alert("There's already a section named \"" + name + "\"."); return; }
+    loadTestSaveSections(secs.map((x) => (x === old ? name : x)));
+    loadTestStore(LOAD_TEST_CUSTOM_KEY, loadTestCustomTests().map((t) => ((t.section || LOAD_TEST_DEFAULT_SECTION) === old ? Object.assign(t, { section: name }) : t)));
+    render();
+  }
+  function loadTestDeleteSection(name) {
+    const tests = loadTestCustomTests().filter((t) => (t.section || LOAD_TEST_DEFAULT_SECTION) === name);
+    if (!window.confirm("Delete the section \"" + name + "\"" + (tests.length ? " and its " + tests.length + " test" + (tests.length === 1 ? "" : "s") : "") + "? This can't be undone.")) return;
+    loadTestStore(LOAD_TEST_CUSTOM_KEY, loadTestCustomTests().filter((t) => !tests.includes(t) && (t.section || LOAD_TEST_DEFAULT_SECTION) !== name));
+    loadTestDropFromSims(tests.map((t) => "custom:" + t.id));
+    loadTestSaveSections(loadTestSections().filter((x) => x !== name));
+    render();
+  }
+  function loadTestMoveCustom(id, section) {
+    loadTestStore(LOAD_TEST_CUSTOM_KEY, loadTestCustomTests().map((t) => (t.id === id ? Object.assign(t, { section }) : t)));
+    render();
+  }
+  // A file download (JSON).
+  function loadTestDownloadJson(data, name) {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = (name || "Custom load tests").replace(/[\\/:*?"<>|]+/g, "-").trim() + ".json";
+    a.download = (name || "Load tests").replace(/[\\/:*?"<>|]+/g, "-").trim() + ".json";
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
-  // A file of custom tests (loadTestExportCustom's) added to this browser's,
-  // each selected: one already here (same name, same test) skipped, one
-  // with a name already taken numbered.
+  // Custom tests to a file, to share them -- a section, or one test:
+  // { section, tests: [{ name, custom }] } (the point is on the 3D model, the
+  // same for every cage). Brought in by loadTestImportCustom.
+  const LOAD_TEST_CUSTOM_FORMAT = "rollcage-app-custom-load-tests";
+  function loadTestExportCustom(list, name, section) {
+    loadTestDownloadJson({ format: LOAD_TEST_CUSTOM_FORMAT, version: 2, section: section || null,
+      tests: list.map((t) => ({ name: t.name || "Custom test", custom: t.custom })) }, name);
+  }
+  // Custom tests from someone else (as loadTestExportCustom writes them, in a
+  // section -- or a simulation's): added to this browser's test library, in
+  // their section (or `section`), merged with one of that name. Each one
+  // already here (same name, same test) kept, not doubled -- a name taken
+  // numbered. Returns { added, skipped, ids: { [old test id or index]: its id here } }.
+  function loadTestAddCustoms(tests, section) {
+    const list = loadTestCustomTests();
+    const same = (a, b) => JSON.stringify(loadTestCustomSpec(Object.assign({}, a, { id: null }))) === JSON.stringify(loadTestCustomSpec(Object.assign({}, b, { id: null })));
+    const valid = (t) => t && t.custom && Array.isArray(t.custom.point) && t.custom.point.length === 3 && t.custom.point.every((x) => Number.isFinite(x));
+    let added = 0, skipped = 0;
+    const ids = {};
+    (tests || []).forEach((t, i) => {
+      if (!valid(t)) return;
+      const custom = Object.assign({}, t.custom);
+      delete custom.id;
+      const sec = String(section || t.section || LOAD_TEST_DEFAULT_SECTION).slice(0, 80);
+      let name = String(t.name || "Custom test").slice(0, 120);
+      const here = list.find((x) => x.name === name && same(x.custom, custom));
+      if (here) { skipped++; ids[t.id || i] = here.id; return; }
+      name = loadTestFreeName(name, list.map((x) => x.name));
+      const id = loadTestNewId("ct_");
+      list.push({ id, name, section: sec, custom });
+      ids[t.id || i] = id;
+      added++;
+    });
+    loadTestStore(LOAD_TEST_CUSTOM_KEY, list);
+    const secs = loadTestSections();
+    list.forEach((t) => { const sec = t.section || LOAD_TEST_DEFAULT_SECTION; if (!secs.includes(sec)) secs.push(sec); });
+    loadTestSaveSections(secs);
+    return { added, skipped, ids };
+  }
   function loadTestImportCustom(file) {
     const reader = new FileReader();
     reader.onload = () => {
-      let tests = null;
-      try {
-        const data = JSON.parse(reader.result);
-        tests = Array.isArray(data) ? data : data && Array.isArray(data.tests) ? data.tests : null;
-      } catch (e) { tests = null; }
-      const valid = (tests || []).filter((t) => t && t.custom && Array.isArray(t.custom.point) && t.custom.point.length === 3 && t.custom.point.every((x) => Number.isFinite(x)));
-      if (!valid.length) { window.alert("No custom load tests in this file."); return; }
-      const list = loadTestCustomTests();
-      const same = (a, b) => JSON.stringify(loadTestCustomSpec(Object.assign({}, a, { id: null }))) === JSON.stringify(loadTestCustomSpec(Object.assign({}, b, { id: null })));
-      let added = 0, skipped = 0;
-      valid.forEach((t) => {
-        const custom = Object.assign({}, t.custom);
-        delete custom.id;
-        let name = String(t.name || "Custom test").slice(0, 120);
-        if (list.some((x) => x.name === name && same(x.custom, custom))) { skipped++; return; }
-        if (list.some((x) => x.name === name)) { let n = 2; while (list.some((x) => x.name === name + " (" + n + ")")) n++; name += " (" + n + ")"; }
-        const id = "ct_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-        list.push({ id, name, custom });
-        loadTestSetSelected(["custom:" + id], true);
-        added++;
-      });
-      loadTestStore(LOAD_TEST_CUSTOM_KEY, list);
+      let data = null;
+      try { data = JSON.parse(reader.result); } catch (e) { data = null; }
+      const tests = Array.isArray(data) ? data : data && Array.isArray(data.tests) ? data.tests : null;
+      const section = (data && !Array.isArray(data) && typeof data.section === "string" && data.section.trim()) || null;
+      const r = loadTestAddCustoms(tests, section);
+      if (!r.added && !r.skipped) { window.alert("No custom load tests in this file."); return; }
       state.loadTestLibOpen = state.loadTestLibOpen || {};
-      state.loadTestLibOpen["Custom tests"] = true;
+      state.loadTestLibOpen[section || LOAD_TEST_DEFAULT_SECTION] = true;
       render();
-      window.alert(added + " custom test" + (added === 1 ? "" : "s") + " imported" + (skipped ? ", " + skipped + " already here" : "") + ".");
+      window.alert(r.added + " test" + (r.added === 1 ? "" : "s") + " imported" + (section ? " into \"" + section + "\"" : "") + (r.skipped ? ", " + r.skipped + " already here" : "") + ".");
+    };
+    reader.readAsText(file);
+  }
+  // A simulation to a file: its name, its tests (their ids), and the custom
+  // ones among them in full -- imported elsewhere, they come with it.
+  const LOAD_TEST_SIM_FORMAT = "rollcage-app-load-test-simulation";
+  function loadTestExportSim(sim) {
+    const customs = loadTestCustomTests().filter((t) => (sim.tests || []).includes("custom:" + t.id));
+    loadTestDownloadJson({ format: LOAD_TEST_SIM_FORMAT, version: 1, name: sim.name, tests: sim.tests || [],
+      customTests: customs.map((t) => ({ id: t.id, name: t.name, section: t.section || LOAD_TEST_DEFAULT_SECTION, custom: t.custom })) }, sim.name + " (simulation)");
+  }
+  function loadTestImportSim(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      let data = null;
+      try { data = JSON.parse(reader.result); } catch (e) { data = null; }
+      if (!data || !Array.isArray(data.tests)) { window.alert("No simulation in this file."); return; }
+      const r = loadTestAddCustoms(data.customTests || []);
+      const tests = data.tests.filter((id) => typeof id === "string").map((id) => (/^custom:/.test(id) ? (r.ids[id.slice(7)] ? "custom:" + r.ids[id.slice(7)] : null) : id)).filter(Boolean);
+      const d = loadTestSims();
+      const sim = { id: loadTestNewId("sim_"), name: loadTestFreeName(String(data.name || "Imported simulation").slice(0, 80), d.list.map((x) => x.name)), tests };
+      d.list.push(sim);
+      d.active = sim.id;
+      loadTestSaveSims(d);
+      render();
+      window.alert("Simulation \"" + sim.name + "\" imported: " + tests.length + " test" + (tests.length === 1 ? "" : "s") + (r.added ? ", " + r.added + " of them new in your test library" : "") + ".");
     };
     reader.readAsText(file);
   }
@@ -12267,13 +12407,13 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // The test library's list to select from is what Part 9 shows.
   function loadTestLibraryShown() {
     const lt = state.loadTest;
-    return !!lt && lt.mode === "all" && !loadTestAllBusy && (!loadTestAllUsable() || !!state.loadTestLibEdit);
+    return !!lt && lt.mode === "all" && !loadTestAllBusy && (!loadTestAllUsable() || loadTestNotResults());
   }
   // A test on the model and its result boxes: setting up one (Add a new test),
   // or in the test library, one picked from results run for this cage.
   function loadTestShowsOne() {
     const lt = state.loadTest;
-    return !lt || lt.mode !== "all" || (!loadTestAllBusy && !state.loadTestLibEdit && !!state.loadTestAllFocus && loadTestAllUsable());
+    return !lt || lt.mode !== "all" || (!loadTestAllBusy && !loadTestNotResults() && !!state.loadTestAllFocus && loadTestAllUsable());
   }
   // Selecting the tests: the one under the pointer (or just ticked, on a touch
   // screen) shown on the model -- its plate where it pushes and which way, as
@@ -12288,6 +12428,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       loadTestHover = t ? { spec: t.spec, name: t.where + " -- " + t.load + (t.label ? ", " + t.label : "") } : null;
       if (loadTestHover) loadTestPreviewHover();
       else { loadTestClearView(); syncLoadTestViewer(true, ""); }
+      loadTestSyncCompareCaption();
     }, t ? 120 : 200);
   }
   function loadTestPreviewHover() {
@@ -12542,7 +12683,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       // (the cage itself, without what's only tested with it: the car weight, the tubing picked in the legend)
       loadTestCurrentDesignKey = [loadTestGeoKey(geo), JSON.stringify(baseSections), JSON.stringify(pillarGusset), JSON.stringify(geo.gussets)].join("|");
       // (the list drawn before these keys were known: drawn again once, with its out of date note or without)
-      if (lt.mode === "all" && !loadTestAllBusy && !state.loadTestLibEdit && loadTestAllUsable() && loadTestAllStale() !== loadTestStaleDrawn) { loadTestStaleDrawn = loadTestAllStale(); setTimeout(render, 0); return; }
+      if (lt.mode === "all" && !loadTestAllBusy && !loadTestNotResults() && loadTestAllUsable() && loadTestAllStale() !== loadTestStaleDrawn) { loadTestStaleDrawn = loadTestAllStale(); setTimeout(render, 0); return; }
       const keptKey = loadTestKept ? [loadTestKey(spec), weightKg, loadTestKeptStamp()].join("|") : null;
       const shown = () => {
         const r = loadTestRun.result;
@@ -12564,7 +12705,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         // can be changed first. Not before they've been run at all: the user selects them first.
         // Nor for a cage kept for comparison, or cleared: only the current cage
         // changing runs them; for the other, the user presses Run.)
-        if (lt.mode === "all" && loadTestAll && loadTestAll.key !== loadTestCurrentCageKey && loadTestAll.designKey !== loadTestCurrentDesignKey && !state.loadTestLibEdit && !loadTestAllFresh() && !loadTestAllBusy && !loadTestReporting && loadTestRun && loadTestRun.cage && !r.error) {
+        if (lt.mode === "all" && loadTestAll && loadTestAll.key !== loadTestCurrentCageKey && loadTestAll.designKey !== loadTestCurrentDesignKey && !loadTestNotResults() && !loadTestAllFresh() && !loadTestAllBusy && !loadTestReporting && loadTestRun && loadTestRun.cage && !r.error) {
           loadTestAll = null;
           setTimeout(runAllLoadTests, 0);
         }
@@ -12698,8 +12839,30 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       ]),
       el("div", { id: "loadTestKeptInfo", class: "load-test-kept-info" }),
       loadTestCompareEl,
-      el("p", { class: "load-test-muted" }, ["Same load, same deflection factor; it turns with the model above."]),
+      el("p", { id: "loadTestCompareCaption", class: "load-test-muted" }, [loadTestCompareCaption()]),
     ]);
+  }
+  // Under the kept cage's view: the test it shows -- its name, force (or pushed
+  // to failure) and the car weight -- or the one pointed at in the library, or none.
+  function loadTestCompareCaption() {
+    const lt = state.loadTest;
+    if (!lt) return "";
+    if (loadTestHover && loadTestLibraryShown()) return loadTestHover.name + ": where it pushes, on this cage too.";
+    if (!loadTestShowsOne()) return "No test picked: the cage as it is. Click a test to see it on both cages, under the same load.";
+    const spec = loadTestSpec(lt);
+    const t = loadTestLibraryTests(loadTestRun && loadTestRun.cage).find((x) => sameLoadTest(x.spec, spec));
+    const name = t ? t.where + " -- " + t.load + (t.label ? ", " + t.label : "") : "Custom test" + (lt.customName ? " -- " + lt.customName : "");
+    const test = window.CageStress && window.CageStress.TESTS[spec.kind];
+    const kg = loadTestWeightKg(), w = Math.round((kg || 1200) + 150);
+    const def = test ? (spec.kind === "custom" ? (spec.daN > 0 ? spec.daN : spec.factor * w) : test.factor * w) : 0;
+    const force = lt.toFailure ? "pushed to failure" : Math.round(def * (lt.forceRatio || 1)).toLocaleString("en-US") + " daN";
+    const unit = lt.weightUnit === "lb" ? "lb" : "kg";
+    const weight = kg ? Math.round(unit === "lb" ? kg * 2.20462 : kg).toLocaleString("en-US") + " " + unit : "1200 kg (assumed)";
+    return name + ": " + force + ", car weight " + weight + " -- the same as the cage above.";
+  }
+  function loadTestSyncCompareCaption() {
+    const p = document.getElementById("loadTestCompareCaption");
+    if (p) p.textContent = loadTestCompareCaption();
   }
   // Pushed to failure: the most it held, against the test's own force; and
   // whether it was still holding more when the push stopped at 200 mm.
@@ -12737,7 +12900,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // Every test in the library: the built-in ones, then the custom ones (each its own load).
   function loadTestLibraryTests(cage) {
     const tests = loadTestBuiltinTests(cage);
-    loadTestCustomTests().forEach((ct) => tests.push({ where: "Custom tests", load: ct.name || "Custom test", label: "", custom: ct,
+    // (the user's tests: in their own sections, in order)
+    const secs = loadTestSections();
+    loadTestCustomTests().slice().sort((a, b) => secs.indexOf(a.section || LOAD_TEST_DEFAULT_SECTION) - secs.indexOf(b.section || LOAD_TEST_DEFAULT_SECTION)).forEach((ct) => tests.push({ where: ct.section || LOAD_TEST_DEFAULT_SECTION, userSection: true, load: ct.name || "Custom test", label: "", custom: ct,
       spec: Object.assign({ force: 1 }, loadTestCustomSpec(Object.assign({}, ct.custom, { id: ct.id }))) }));
     tests.forEach((t) => { t.id = loadTestTestId(t.spec); });
     return tests;
@@ -12921,7 +13086,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const kept = loadTestKeptCage();
     const tests = loadTestReportTests(cage);
     if (!tests.length) return;
-    state.loadTestLibEdit = false;
+    loadTestSetView("results");
     // (the test shown before: off the model while they run, and none picked once they're done)
     state.loadTestAllFocus = false;
     clearTimeout(loadTestHoverTimer);
@@ -12930,7 +13095,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (Stop: runner.cancel() -- the test running stopped, none run after it, and
     // the results before kept as they were.)
     const runner = loadTestRunner();
-    loadTestAllBusy = { i: 0, n: tests.length, tests, kept: !!kept, runner };
+    const simName = (loadTestActiveSim() || {}).name || "";
+    loadTestAllBusy = { i: 0, n: tests.length, tests, kept: !!kept, runner, simName };
     render();
     try {
       for (let i = 0; i < tests.length && !runner.cancelled; i++) {
@@ -12948,7 +13114,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
           tests[i].kcurves = ko.curves;
         }
       }
-      if (!runner.cancelled) loadTestAll = { key, designKey, tests, keptAt: kept ? loadTestKeptStamp() : null };
+      if (!runner.cancelled) loadTestAll = { key, designKey, tests, keptAt: kept ? loadTestKeptStamp() : null, simName };
     } finally {
       runner.terminate();
       loadTestAllBusy = null;
@@ -13118,76 +13284,157 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     window.CageView.stressControl("seek", 0);
     window.CageView.stressControl("play");
   }
-  // The results, by "Where" in collapsible sections, each test a line to click.
-  // The test library: every test, by "Where", each with a checkbox -- the selected
-  // ones run, and go in the report. Custom tests can be edited or deleted.
-  function loadTestLibraryList() {
+  // The library's tests by section ("Where" -- the built-in ones -- then the
+  // user's own sections, even empty), numbered. [{ where, num, user, tests }]
+  function loadTestGroups(tests) {
+    loadTestNumber(tests, 1);
+    const groups = [];
+    tests.filter((t) => !t.userSection).forEach((t) => { let g = groups.find((x) => x.where === t.where); if (!g) { g = { where: t.where, num: t.whereNum, user: false, tests: [] }; groups.push(g); } g.tests.push(t); });
+    // (the user's sections, in their own order -- empty ones too -- numbered after the built-in ones)
+    loadTestSections().forEach((sec) => groups.push({ where: sec, user: true, tests: tests.filter((t) => t.userSection && t.where === sec) }));
+    groups.forEach((g, i) => {
+      g.num = String(i + 1);
+      g.tests.forEach((t, k) => { if (t.userSection) { t.whereNum = g.num; t.num = g.num + "." + (k + 1); } });
+    });
+    return groups;
+  }
+  const loadTestTestName = (t) => t.where + " -- " + t.load + (t.label ? ", " + t.label : "");
+  // The test library: every test, by section -- the built-in ones as they
+  // are, the user's own in sections of their own (added, renamed, deleted,
+  // shared as a file). One pointed at: where it pushes, on the model. New
+  // tests are added here; simulations pick from it.
+  function loadTestTestLibrary() {
+    const cage = loadTestRun && loadTestRun.cage;
+    const groups = loadTestGroups(loadTestLibraryTests(cage));
+    const secs = loadTestSections();
+    state.loadTestLibOpen = state.loadTestLibOpen || {};
+    const lt = state.loadTest;
+    const importIn = el("input", { type: "file", accept: "application/json,.json", class: "visually-hidden",
+      onchange: (e) => { const f = e.target.files && e.target.files[0]; if (f) loadTestImportCustom(f); e.target.value = ""; } });
+    const addTest = (section) => {
+      const c = Object.assign({}, lt.custom || loadTestDefaultCustom());
+      delete c.id;
+      Object.assign(lt, { mode: "one", group: "custom", custom: c, customName: "", customSection: section || lt.customSection || secs[0] });
+      render();
+    };
+    const stop = (fn) => (e) => { e.preventDefault(); e.stopPropagation(); fn(); };
+    return el("div", { class: "load-test-all load-test-library" }, [
+      el("p", { class: "load-test-muted" }, ["Every test, by section. The built-in ones are as the tool has them; add your own in sections of your own, and share a section as a file. A simulation picks the tests it runs from here."]),
+      el("div", { class: "load-test-library-bar" }, [
+        el("button", { class: "btn small load-test-go", onclick: () => addTest() }, ["Add a new test"]),
+        el("button", { class: "btn small secondary", onclick: loadTestNewSection }, ["New section…"]),
+        el("button", { class: "btn small secondary", title: "Add a section of tests from a file someone exported", onclick: () => importIn.click() }, ["Import a section…"]),
+        importIn,
+      ]),
+      ...groups.map((g) => el("details", { class: "load-test-all-group" + (g.user ? " load-test-user-section" : ""), open: state.loadTestLibOpen[g.where] === true || (g.user && state.loadTestLibOpen[g.where] !== false),
+        ontoggle: (e) => { state.loadTestLibOpen[g.where] = e.target.open; } }, [
+        el("summary", {}, [el("strong", {}, [g.num + ". " + g.where]), " ", el("span", { class: "load-test-muted" }, [g.tests.length + " test" + (g.tests.length === 1 ? "" : "s")]),
+          g.user ? el("span", { class: "load-test-library-actions" }, [
+            el("button", { class: "btn small secondary", title: "Add a new test to this section", onclick: stop(() => addTest(g.where)) }, ["Add a test"]),
+            el("button", { class: "btn small secondary", onclick: stop(() => loadTestRenameSection(g.where)) }, ["Rename"]),
+            g.tests.length ? el("button", { class: "btn small secondary", title: "Save this section's tests to a file, to share them", onclick: stop(() => loadTestExportCustom(g.tests.map((t) => t.custom), g.where, g.where)) }, ["Export"]) : null,
+            el("button", { class: "btn small secondary", title: "Delete this section and its tests", onclick: stop(() => loadTestDeleteSection(g.where)) }, ["Delete"]),
+          ]) : null]),
+        g.user && !g.tests.length ? el("p", { class: "load-test-muted load-test-library-empty" }, ["No tests yet: Add a test, or import someone's section."]) : null,
+        ...g.tests.map((t) => el("div", { class: "load-test-library-item",
+          // (pointed at: where it pushes, on the model)
+          onmouseenter: () => loadTestHoverSet(t), onmouseleave: () => loadTestHoverSet(null) }, [
+          el("span", { class: "load-test-all-num" }, [t.num]),
+          el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : ""), loadTestArticleLink(t.spec.kind, " ")]),
+          t.custom ? el("span", { class: "load-test-library-actions" }, [
+            secs.length > 1 ? el("select", { "aria-label": "Move to another section", title: "Move it to another section",
+              onchange: (e) => loadTestMoveCustom(t.custom.id, e.target.value) }, secs.map((x) => el("option", { value: x, selected: x === g.where }, [x]))) : null,
+            el("button", { class: "btn small secondary", title: "Open it to change it",
+              onclick: () => { Object.assign(lt, { mode: "one", group: "custom", custom: Object.assign({}, t.custom.custom, { id: t.custom.id }), customName: t.custom.name, customSection: g.where }); render(); } }, ["Edit"]),
+            el("button", { class: "btn small secondary", title: "Save this test to a file, to share it", onclick: () => loadTestExportCustom([t.custom], t.load, g.where) }, ["Export"]),
+            el("button", { class: "btn small secondary", title: "Delete this test",
+              onclick: () => { if (window.confirm("Delete the test \"" + t.load + "\"? This can't be undone.")) loadTestDeleteCustom(t.custom.id); } }, ["Delete"]),
+          ]) : null,
+        ])),
+      ])),
+    ]);
+  }
+  // A simulation: its tests picked from the library (a checkbox each), saved
+  // under its name -- several kept, one active; ▶ runs it, the results then shown.
+  function loadTestSimulationView() {
     const cage = loadTestRun && loadTestRun.cage;
     const tests = loadTestLibraryTests(cage);
-    loadTestNumber(tests, 1);
+    const groups = loadTestGroups(tests);
+    const d = loadTestSims(), sim = d.list.find((x) => x.id === d.active);
     const selected = tests.filter((t) => loadTestIsSelected(t.id)).length;
     // (the FIA's own tests: its main rollbar, front rollbar and side load tests)
     const isFia = (t) => !t.custom && !!(window.CageStress.TESTS[t.spec.kind] || {}).fia;
-    const groups = [];
-    tests.forEach((t) => { let g = groups.find((x) => x.where === t.where); if (!g) { g = { where: t.where, num: t.whereNum, tests: [] }; groups.push(g); } g.tests.push(t); });
-    if (!groups.some((g) => g.where === "Custom tests")) groups.push({ where: "Custom tests", num: String(groups.length + 1), tests: [] });
-    state.loadTestLibOpen = state.loadTestLibOpen || {};
+    state.loadTestSimOpen = state.loadTestSimOpen || {};
     const pick = (ids, on) => { loadTestSetSelected(ids, on); render(); };
-    return el("div", { class: "load-test-all load-test-library" }, [
-      el("p", { class: "load-test-muted" }, [loadTestAll && !loadTestAllFresh() ? "The design or the car weight has changed since the tests were run. " : "",
-        "Select the tests to run -- the same go in the test report (PDF). Your selection is kept in this browser, for every " + NOUN + "."]),
+    const save = () => { loadTestSaveSims(d); render(); };
+    const importIn = el("input", { type: "file", accept: "application/json,.json", class: "visually-hidden",
+      onchange: (e) => { const f = e.target.files && e.target.files[0]; if (f) loadTestImportSim(f); e.target.value = ""; } });
+    const ask = (q, def) => (window.prompt(q, def) || "").trim().slice(0, 80);
+    return el("div", { class: "load-test-all load-test-library load-test-sim" }, [
+      el("div", { class: "load-test-sim-head" }, [
+        el("span", { class: "load-test-row-label" }, ["Simulation"]),
+        el("select", { "aria-label": "Simulation", onchange: (e) => { d.active = e.target.value; save(); } },
+          d.list.map((x) => el("option", { value: x.id, selected: x.id === d.active }, [x.name + " (" + (x.tests || []).length + ")"]))),
+        el("button", { class: "btn small secondary", title: "A new simulation, no test picked yet", onclick: () => { const name = ask("Name of the new simulation:", ""); if (!name) return; const x = { id: loadTestNewId("sim_"), name: loadTestFreeName(name, d.list.map((y) => y.name)), tests: [] }; d.list.push(x); d.active = x.id; save(); } }, ["New…"]),
+        el("button", { class: "btn small secondary", onclick: () => { const name = ask("New name for this simulation:", sim.name); if (name && name !== sim.name) { sim.name = loadTestFreeName(name, d.list.filter((y) => y !== sim).map((y) => y.name)); save(); } } }, ["Rename…"]),
+        el("button", { class: "btn small secondary", title: "A copy of it, to change", onclick: () => { const x = { id: loadTestNewId("sim_"), name: loadTestFreeName(sim.name + " (copy)", d.list.map((y) => y.name)), tests: (sim.tests || []).slice() }; d.list.push(x); d.active = x.id; save(); } }, ["Duplicate"]),
+        el("button", { class: "btn small secondary", title: "Save it to a file -- with its own tests -- to share it", onclick: () => loadTestExportSim(sim) }, ["Export"]),
+        el("button", { class: "btn small secondary", title: "Add a simulation from a file someone exported", onclick: () => importIn.click() }, ["Import…"]),
+        d.list.length > 1 ? el("button", { class: "btn small secondary", onclick: () => { if (!window.confirm("Delete the simulation \"" + sim.name + "\"? Its tests stay in the test library.")) return; d.list = d.list.filter((y) => y !== sim); d.active = d.list[0].id; save(); } }, ["Delete"]) : null,
+        importIn,
+      ]),
       el("div", { class: "load-test-library-bar" }, [
-        el("button", { class: "btn small load-test-go", disabled: !cage || !selected, onclick: runAllLoadTests }, ["Run the " + selected + " selected test" + (selected === 1 ? "" : "s")]),
+        el("button", { class: "btn load-test-go load-test-play", disabled: !cage || !selected, title: cage ? "Run its tests on this cage, at their reference load" : "", onclick: runAllLoadTests }, ["▶ Run the simulation (" + selected + " test" + (selected === 1 ? "" : "s") + ")"]),
         el("button", { class: "btn small secondary", onclick: () => pick(tests.map((t) => t.id), true) }, ["Select all"]),
-        el("button", { class: "btn small secondary", onclick: () => pick(tests.map((t) => t.id), false) }, ["Select none"]),
+        // (none selected: every section folded too)
+        el("button", { class: "btn small secondary", onclick: () => { state.loadTestSimOpen = Object.fromEntries(groups.map((g) => [g.where, false])); pick(tests.map((t) => t.id), false); } }, ["Select none"]),
         el("button", { class: "btn small secondary", title: "Only the FIA's own tests (its main rollbar, front rollbar and side load tests)",
           onclick: () => { loadTestSetSelected(tests.filter((t) => !isFia(t)).map((t) => t.id), false); pick(tests.filter(isFia).map((t) => t.id), true); } }, ["FIA tests only"]),
-        loadTestAllUsable() ? el("button", { class: "btn small secondary", onclick: () => { state.loadTestLibEdit = false; render(); } }, ["Back to the results"]) : null,
       ]),
+      el("p", { class: "load-test-muted" }, ["Pick its tests from the test library. Simulations are kept in this browser, for every " + NOUN + "; the same tests go in the test report (PDF)."]),
       ...groups.map((g) => {
         const on = g.tests.filter((t) => loadTestIsSelected(t.id)).length;
         const all = g.tests.length && on === g.tests.length;
         const groupBox = el("input", { type: "checkbox", checked: all, disabled: !g.tests.length, "aria-label": "Select all the " + g.where + " tests",
           onclick: (e) => e.stopPropagation(), onchange: (e) => pick(g.tests.map((t) => t.id), e.target.checked) });
         groupBox.indeterminate = on > 0 && !all;
-        return el("details", { class: "load-test-all-group", open: state.loadTestLibOpen[g.where] === true || (g.where === "Custom tests" && state.loadTestLibOpen[g.where] !== false),
-          ontoggle: (e) => { state.loadTestLibOpen[g.where] = e.target.open; } }, [
+        return el("details", { class: "load-test-all-group" + (g.user ? " load-test-user-section" : ""), open: state.loadTestSimOpen[g.where] === true || (on > 0 && state.loadTestSimOpen[g.where] !== false),
+          ontoggle: (e) => { state.loadTestSimOpen[g.where] = e.target.open; } }, [
           el("summary", {}, [groupBox, " ", el("strong", {}, [g.num + ". " + g.where]), " ", el("span", { class: "load-test-muted" }, [on + " of " + g.tests.length + " selected"])]),
-          !g.tests.length ? el("p", { class: "load-test-muted load-test-library-empty" }, ["None yet: Add a new test, set it up and save it -- or import someone's."]) : null,
-          // (shared as a file: exported here, imported in another browser)
-          g.where === "Custom tests" ? (() => {
-            const input = el("input", { type: "file", accept: "application/json,.json", class: "visually-hidden",
-              onchange: (e) => { const f = e.target.files && e.target.files[0]; if (f) loadTestImportCustom(f); e.target.value = ""; } });
-            return el("div", { class: "load-test-library-bar load-test-custom-share" }, [
-              el("button", { class: "btn small secondary", title: "Add custom tests from a file someone exported", onclick: () => input.click() }, ["Import custom tests…"]),
-              g.tests.length ? el("button", { class: "btn small secondary", title: "Save all your custom tests to a file, to share them",
-                onclick: () => loadTestExportCustom(g.tests.map((t) => t.custom), "Custom load tests") }, ["Export all"]) : null,
-              input,
-            ]);
-          })() : null,
+          g.user && !g.tests.length ? el("p", { class: "load-test-muted load-test-library-empty" }, ["No tests in this section: add them in the test library."]) : null,
           ...g.tests.map((t) => el("label", { class: "load-test-library-item",
-            // (pointed at: where it pushes, on the model)
             onmouseenter: () => loadTestHoverSet(t), onmouseleave: () => loadTestHoverSet(null) }, [
             el("input", { type: "checkbox", checked: loadTestIsSelected(t.id),
-              onchange: (e) => { if (e.target.checked) { clearTimeout(loadTestHoverTimer); loadTestHover = { spec: t.spec, name: t.where + " -- " + t.load + (t.label ? ", " + t.label : "") }; } pick([t.id], e.target.checked); } }),
+              onchange: (e) => { if (e.target.checked) { clearTimeout(loadTestHoverTimer); loadTestHover = { spec: t.spec, name: loadTestTestName(t) }; } pick([t.id], e.target.checked); } }),
             el("span", { class: "load-test-all-num" }, [t.num]),
             el("span", { class: "load-test-all-name" }, [t.load + (t.label ? " -- " + t.label : ""), loadTestArticleLink(t.spec.kind, " ")]),
-            t.custom ? el("span", { class: "load-test-library-actions" }, [
-              el("button", { class: "btn small secondary", title: "Open it to change it",
-                onclick: (e) => { e.preventDefault(); Object.assign(state.loadTest, { mode: "one", group: "custom", custom: Object.assign({}, t.custom.custom, { id: t.custom.id }), customName: t.custom.name }); render(); } }, ["Edit"]),
-              el("button", { class: "btn small secondary", title: "Save this custom test to a file, to share it",
-                onclick: (e) => { e.preventDefault(); loadTestExportCustom([t.custom], t.load); } }, ["Export"]),
-              el("button", { class: "btn small secondary", title: "Delete this custom test",
-                onclick: (e) => { e.preventDefault(); if (window.confirm("Delete the custom test \"" + t.load + "\"? This can't be undone.")) loadTestDeleteCustom(t.custom.id); } }, ["Delete"]),
-            ]) : null,
           ])),
         ]);
       }),
     ]);
   }
+  // Results: none yet for this cage (or out of date with its design).
+  function loadTestNoResults() {
+    return el("div", { class: "load-test-all" }, [
+      el("p", { class: "load-test-muted" }, [loadTestAll ? "The design has changed since the last simulation was run: run it again for this cage." : "No results yet for this cage: pick a simulation and run it."]),
+      el("div", { class: "load-test-library-bar" }, [
+        el("button", { class: "btn small load-test-go", onclick: () => { loadTestSetView("simulation"); render(); } }, ["Go to the simulations"]),
+      ]),
+    ]);
+  }
+  // The PDF report of the active simulation's tests (under Results).
+  function loadTestReportButton() {
+    const b = el("button", { class: "btn small secondary", title: "Run the simulation's tests at their reference load on this cage and download the results, with a picture of each, as a PDF",
+      onclick: () => generateLoadTestReport() }, ["Generate test report (PDF)"]);
+    if (loadTestReporting) { b.disabled = true; b.textContent = "Generating the report…"; }
+    return b;
+  }
   function loadTestAllPanel() {
     const busy = loadTestAllBusy;
-    if (!busy && (!loadTestAllUsable() || state.loadTestLibEdit)) return loadTestLibraryList();
+    const view = loadTestViewNow();
+    if (view === "library") return loadTestTestLibrary();
+    if (view === "simulation") return loadTestSimulationView();
+    if (!busy && !loadTestAllUsable()) return loadTestNoResults();
     const cur = loadTestSpecBase(state.loadTest);
     const tests = busy ? busy.tests : loadTestAll.tests;
     const groups = [];
@@ -13203,6 +13450,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // list, to click on, once they're all done.)
     const focus = busy ? busy.tests[busy.i] : state.loadTestAllFocus ? tests.find((t) => sameLoadTest(cur, t.spec)) : null;
     return el("div", { class: "load-test-all" }, [
+      el("p", { class: "load-test-sim-name" }, ["Simulation: ", el("strong", {}, [(busy ? busy.simName : loadTestAll.simName) || "Tests"])]),
       busy ? el("p", { class: "load-test-all-running" }, ["Running test " + (busy.i + 1) + " of " + busy.n + (two ? ", on both cages" : "") + "…"])
         : el("p", { class: "load-test-muted" }, [focus ? "Click the test again to list all the tests." : "Click a test to see it on the model and its full result below."]),
       !busy && !two && loadTestKept ? el("p", { class: "load-test-muted" }, ["These results are for the current cage only: run them again to test the cage kept for comparison too."]) : null,
@@ -13213,8 +13461,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         el("button", { class: "btn small load-test-go", onclick: runAllLoadTests }, ["Run them again"]),
       ]) : null,
       !busy && !focus ? el("div", { class: "load-test-library-bar" }, [
-        el("button", { class: "btn small secondary", onclick: () => { state.loadTestLibEdit = true; render(); } }, ["Change the selected tests"]),
         el("button", { class: "btn small load-test-go", onclick: runAllLoadTests }, ["Run them again"]),
+        el("button", { class: "btn small secondary", onclick: () => { loadTestSetView("simulation"); render(); } }, ["Change the simulation"]),
+        loadTestReportButton(),
       ]) : null,
       busy ? el("div", { class: "load-test-all-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(busy.n), "aria-valuenow": String(busy.i) }, [
         el("span", { style: "width:" + ((busy.i / Math.max(1, busy.n)) * 100).toFixed(1) + "%" }),
@@ -13662,8 +13911,14 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const isSaved = c.id && saved.some((t) => t.id === c.id);
     // Its name and the button adding it to the library: a box of their own, at
     // the end (renderLoadTestPart moves it there, after the car weight).
+    // (its section of the test library: picked here, the last one used by default)
+    const secs = loadTestSections();
+    if (!lt.customSection || !secs.includes(lt.customSection)) lt.customSection = (isSaved && (saved.find((t) => t.id === c.id) || {}).section) || secs[0];
+    const secSel = el("select", { "aria-label": "Section of the test library", onchange: (e) => { lt.customSection = e.target.value; } },
+      secs.map((x) => el("option", { value: x, selected: x === lt.customSection }, [x])));
     rows.push([null, el("div", { class: "load-test-add-box" }, [
       el("span", { class: "load-test-row-label" }, ["Test name"]), nameIn,
+      el("span", { class: "load-test-muted" }, ["in"]), secSel,
       el("button", { class: "btn small load-test-go", disabled: !c.point, title: c.point ? "Kept in this browser's test library, for every cage" : "Pick a point first",
         onclick: () => loadTestSaveCustom(nameOf(), false) }, [isSaved ? "Save changes" : "Add to the test library"]),
       isSaved ? el("button", { class: "btn small secondary", onclick: () => loadTestSaveCustom(nameOf(), true) }, ["Add as a new test"]) : null,
@@ -13684,29 +13939,26 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     panel.appendChild(el("p", { class: "load-test-muted load-test-fia-ref" }, ["The FIA's own static load tests are defined in the ",
       el("a", { href: FIA_SAFETY_CAGE_REGS_URL, target: "_blank", rel: "noopener" }, ["FIA 2026 Homologation Regulations for Safety Cages (27.03.2026)"]),
       ", Art. 2.2: the main rollbar (Art. 2.2.1), front rollbar (Art. 2.2.2) and side load (Art. 2.2.3) tests. The WRC27 crash scenarios are modeled on the FIA's dynamic crash tests for the next World Rally cars."]));
-    // 3 options: run 1 simulation (picked below, or a custom one), the test
-    // library (the tests selected there run, listed by "Where", one clicked
-    // shown on the model), or the PDF report of the selected tests.
+    // 3 views, as tabs: the test library (its tests, by section -- a new one
+    // set up from there), the simulations (sets of them, each run with ▶), and
+    // the results of the last one run (and its PDF report).
     const all = lt.mode === "all";
-    const reportBtn = el("button", { class: "btn small secondary", title: "Run the tests selected in the test library at their reference load on this cage and download the results, with a picture of each, as a PDF",
-      onclick: () => generateLoadTestReport() }, ["Generate test report (PDF)"]);
-    if (loadTestReporting) { reportBtn.disabled = true; reportBtn.textContent = "Generating the report…"; }
-    const modeBtn = (id, label) => el("button", { class: "btn small" + ((id === "all") === all ? "" : " secondary"), disabled: !!loadTestAllBusy,
+    const view = all ? loadTestViewNow() : "library";
+    const tab = (id, label) => el("button", { class: "btn small load-test-tab" + (view === id ? "" : " secondary"), "aria-pressed": view === id ? "true" : "false", disabled: !!loadTestAllBusy,
       onclick: () => {
-        // (The library: its tests at their reference load -- the one shown too.)
-        // (Pressed while already in it, its results or one of them shown: back to
-        // selecting the tests, as "Change the selected tests".)
-        if (id === "all" && all && loadTestAll && !state.loadTestLibEdit) { state.loadTestLibEdit = true; state.loadTestAllFocus = false; }
-        if (id === "all") Object.assign(lt, { mode: "all", forceRatio: 1, toFailure: false });
-        // (a new test: set up as a custom one -- its Where offers the others too)
-        else Object.assign(lt, { mode: "one", group: "custom" });
+        Object.assign(lt, { mode: "all", forceRatio: 1, toFailure: false });
+        loadTestSetView(id);
+        clearTimeout(loadTestHoverTimer);
+        loadTestHover = null;
         if (state.loadTestPicking) loadTestStopPick();
         render();
       } }, [label]);
-    panel.appendChild(el("div", { class: "load-test-report-row" }, [modeBtn("all", "Test library"), modeBtn("one", "Add a new test"), reportBtn]));
-    panel.appendChild(el("p", { class: "load-test-intro" }, [all
-      ? "Each test at its reference load. FIA test forces are based on the weight of the car."
-      : "Set up a new test: pick a point on a tube of the 3D model, the plate, where the load comes from and the force, then save it to the test library -- the tests run there."]));
+    panel.appendChild(el("div", { class: "load-test-report-row load-test-tabs" }, [tab("library", "Test library"), tab("simulation", "Simulations"), tab("results", "Results")]));
+    panel.appendChild(el("p", { class: "load-test-intro" }, [!all
+      ? "Set up a test: pick a point on a tube of the 3D model, the plate, where the load comes from and the force, then save it to a section of the test library -- simulations pick their tests from there."
+      : view === "results" ? "Each test at its reference load. FIA test forces are based on the weight of the car."
+      : view === "simulation" ? "A simulation is a set of tests from the test library, run together with ▶. FIA test forces are based on the weight of the car."
+      : "The tests a simulation can run, by section."]));
     // (a new test is a custom one: the standard loads are all in the library already)
     if (!all) lt.group = "custom";
     const rows = [];
@@ -13839,7 +14091,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       // and its force: another force, or pushed to failure, runs that test again, the others as they were)
       // (none of it until a test is picked from the list: its force, description, the car weight, its steps)
       const showOne = loadTestShowsOne();
-      const keep = showOne ? rows.filter(([label]) => label === "Car weight" || label === "Force" || label === "Steps" || label === null) : [];
+      // (not the new test's name and Save buttons: those are Add a new test's)
+      const keep = showOne ? rows.filter(([label, ctl2]) => label === "Car weight" || label === "Force" || label === "Steps" || (label === null && !(ctl2 && ctl2.classList && ctl2.classList.contains("load-test-add-box")))) : [];
       rows.length = 0;
       rows.push([null, loadTestAllPanel()], ...keep);
     }
@@ -13878,7 +14131,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (Nor before a test is picked from the results: the model shows none.)
     if (!loadTestShowsOne()) {
       box.innerHTML = "";
-      const text = loadTestAllBusy ? "Computing…" : loadTestAllUsable() && !state.loadTestLibEdit ? "Click a test in the list to see it here." : "";
+      const text = loadTestAllBusy ? "Computing…" : loadTestAllUsable() && !loadTestNotResults() ? "Click a test in the list to see it here." : "";
       // (selecting them: the one pointed at keeps its words on the model)
       if (!(loadTestHover && loadTestLibraryShown())) syncLoadTestViewer(true, text);
       const info = document.getElementById("loadTestKeptInfo");
