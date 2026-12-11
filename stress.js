@@ -451,7 +451,17 @@
       const n = Math.max(N, Math.ceil(LA / 10) + 1);
       const sa = along(A.pts, n), sb = along(B.pts, n);
       const mB = (best.flip ? sb.slice().reverse() : sb).map(mirror);
-      const pts = simplify(sa.map((p, k) => mul(add(p, mB[k]), 0.5)), 1);
+      const avg = sa.map((p, k) => mul(add(p, mB[k]), 0.5));
+      let pts;
+      if (best.j === i && best.flip) {
+        // (A tube that's its own mirror image -- the main hoop across the car:
+        // one half simplified, the other its mirror image, so its points --
+        // and the elements between them -- are symmetrical too.)
+        const h = Math.floor((avg.length - 1) / 2), odd = avg.length % 2 === 1;
+        const half = simplify(avg.slice(0, h + 1), 1);
+        const back = (odd ? half.slice(0, -1) : half).slice().reverse().map(mirror);
+        pts = half.concat(back);
+      } else pts = simplify(avg, 1);
       if (best.j === i) {
         A.pts = pts;
       } else {
@@ -657,6 +667,67 @@
         }
       });
     });
+    // Tube ends landing on a tube within about its radius of each other (a
+    // backstay and a roof rail on the main hoop's corner) are one joint: met
+    // at one point between them. (Each end goes to its own nearest point on
+    // the tube, and those only merge within 6 mm: a few mm off in the 3D model
+    // made one corner a joint and its mirror image 2, with a stub of hoop
+    // between -- a symmetrical cage loading differently left and right.)
+    {
+      const endVerts = new Set();
+      bars.forEach((b) => { if (b.pts.length) { endVerts.add(b.pts[0]); endVerts.add(b.pts[b.pts.length - 1]); } });
+      bars.forEach((B) => {
+        const tol = Math.max(15, B.r + 5);
+        const own = new Set([B.pts[0], B.pts[B.pts.length - 1]]);
+        const vs = [...new Set(B.pts.filter((v) => endVerts.has(v) && !own.has(v)))];
+        for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) {
+          const v = vs[i], w = vs[j], d = dist(v, w);
+          if (d < 1e-6 || d >= tol) continue;
+          const m = mul(add(v, w), 0.5);
+          [v, w].forEach((x) => { x[0] = m[0]; x[1] = m[1]; x[2] = m[2]; });
+        }
+        // (and the tube's own bend points that close to a joint: on it -- not a
+        // stub of tube a few mm long beside it)
+        B.pts.forEach((w, k) => {
+          if (k === 0 || k === B.pts.length - 1 || endVerts.has(w)) return;
+          const v = vs.find((x) => dist(x, w) < tol);
+          if (v) { w[0] = v[0]; w[1] = v[1]; w[2] = v[2]; }
+        });
+        // (the same point twice in a row is one node: see nodeAt)
+      });
+      // (and each joint where its mirror image is: the 2 averaged -- an end
+      // landing on its tube's vertex there, its mirror image on a point between
+      // 2, were a few mm apart: enough for a plate to meet them differently)
+      const ym = symmetric !== false ? feetMidY(feet) : null;
+      if (ym != null) {
+        const vs = [...endVerts], done = new Set();
+        const mir = (p) => [p[0], 2 * ym - p[1], p[2]];
+        vs.forEach((v) => {
+          if (done.has(v)) return;
+          let w = null, bd = 20;
+          vs.forEach((x) => { if (done.has(x)) return; const d = dist(x, mir(v)); if (d < bd) { bd = d; w = x; } });
+          if (!w) return;
+          const m = mul(add(v, mir(w)), 0.5);
+          if (w === v || dist(v, w) < 1e-6) m[1] = ym;
+          // (every end at either one -- several tubes' ends meet at a joint)
+          const at = (q) => vs.filter((x) => dist(x, q) < 1e-6);
+          const vg = at(v), wg = at(w), mm = mir(m);
+          vg.forEach((x) => { x[0] = m[0]; x[1] = m[1]; x[2] = m[2]; done.add(x); });
+          if (wg.some((x) => !vg.includes(x))) wg.forEach((x) => { x[0] = mm[0]; x[1] = mm[1]; x[2] = mm[2]; done.add(x); });
+        });
+        // (each tube's own points snapped onto a joint above: onto it again, moved)
+        bars.forEach((B) => {
+          const tol = Math.max(15, B.r + 5);
+          const own = new Set([B.pts[0], B.pts[B.pts.length - 1]]);
+          const js = B.pts.filter((v) => endVerts.has(v) && !own.has(v));
+          B.pts.forEach((w, k) => {
+            if (k === 0 || k === B.pts.length - 1 || endVerts.has(w)) return;
+            const v = js.find((x) => dist(x, w) < tol);
+            if (v) { w[0] = v[0]; w[1] = v[1]; w[2] = v[2]; }
+          });
+        });
+      }
+    }
     // Tubes crossing mid-span (an X): welded where their axes pass closest.
     for (let i = 0; i < bars.length; i++) for (let j = i + 1; j < bars.length; j++) {
       const A = bars[i], B = bars[j];
@@ -1708,7 +1779,10 @@
           // (Everything within a tenth of the step from it too: one solve for a
           // cluster of hinges rather than one each -- a fold forms dozens.)
           const within = folding && depth === 0 ? d + 1e-9 : best + Math.max(0.01 * best, 0.1 * Math.min(1, remaining + d)) + 1e-12;
-          found.filter(([amount]) => amount <= within).forEach(([, ev]) => {
+          // (in the order they happen -- not the elements' order: a hinge
+          // either side of a joint is a different fold, and which one forms
+          // can't depend on which way the tube's elements were numbered)
+          found.filter(([amount]) => amount <= within).sort((x, y) => x[0] - y[0]).forEach(([, ev]) => {
             if (ev.type === "target") { target = true; return; }
             const e = ev.e;
             if (e.removed) return;
@@ -1911,6 +1985,7 @@
     strut: { factor: 3.5, limit: 50, fia: false },
     // (the user's own: its force from spec.factor or spec.daN -- see runTest)
     custom: { factor: 3.5, limit: 50, fia: false },
+    roof: { factor: 3.5, limit: 50, fia: false },
     // Modeled on the FIA's dynamic crash tests for the next World Rally cars
     // (WRC27: DEKRA, 2020-2025 -- a 10" pole at 45 km/h for the side
     // impacts, the car on a trolley into an impactor for the roof ones): the
@@ -2006,18 +2081,18 @@
       const face = add(c, mul(dir, h - dot(c, dir)));
       stamp = { center: sub(face, mul(dir, R + 20)), a, b, halfA, halfB };
     };
-    // Plate across a hoop's top, as wide as it (y0..y1), 250 mm deep, centered at x = xc.
-    const topPlate = (xc, y0, y1) => {
+    // Plate across a hoop's top, as wide as it (y0..y1), 250 mm deep (2 half), centered at x = xc.
+    const topPlate = (xc, y0, y1, half = 125) => {
       const zTop = Math.max(...live.filter((n) => Math.abs(nodes[n][0] - xc) <= 150 && nodes[n][1] >= y0 - 50 && nodes[n][1] <= y1 + 50).map((n) => nodes[n][2]));
       // (Nodes right at the plate's front and back edges on every tube up
       // there, so it bears on the same places on both sides -- not wherever
       // each tube happened to be cut into elements.)
       const topSet = new Set(live.filter((n) => nodes[n][2] >= zTop - 30));
-      [xc - 125, xc + 125].forEach((x) => splitAt(frame, (e) => topSet.has(e.n1) && topSet.has(e.n2), 0, x, topSet));
+      [xc - half, xc + half].forEach((x) => splitAt(frame, (e) => topSet.has(e.n1) && topSet.has(e.n2), 0, x, topSet));
       live = liveNodes();
-      contacts = live.filter((n) => Math.abs(nodes[n][0] - xc) <= 126 && nodes[n][1] >= y0 - 50 && nodes[n][1] <= y1 + 50 && nodes[n][2] >= zTop - 30);
+      contacts = live.filter((n) => Math.abs(nodes[n][0] - xc) <= half + 1 && nodes[n][1] >= y0 - 50 && nodes[n][1] <= y1 + 50 && nodes[n][2] >= zTop - 30);
       dir = [0, 0, -1];
-      stamp = { center: [xc, (y0 + y1) / 2, zTop + R + 20], a: [0, 1, 0], b: [1, 0, 0], halfA: (y1 - y0) / 2 + 50, halfB: 125 };
+      stamp = { center: [xc, (y0 + y1) / 2, zTop + R + 20], a: [0, 1, 0], b: [1, 0, 0], halfA: (y1 - y0) / 2 + 50, halfB: half };
     };
     // Horizontal push on an upright (group's nodes on this side), 550 mm above its foot.
     const uprightPush = (group) => {
@@ -2209,6 +2284,24 @@
       const onHoop = new Set(barNodes(opts.mainHoop));
       const hoopContacts = contacts.filter((n) => onHoop.has(n));
       if (hoopContacts.length) contacts = hoopContacts;
+    } else if (spec.kind === "roof") {
+      // The roof: straight down across both roof rails -- between the front
+      // hoop's top corners and the main hoop's -- by a 200 mm plate as wide as
+      // the cage there, a fifth of the way back from the front corners (at:
+      // "front"), halfway ("middle") or four fifths of the way ("rear").
+      if (!hasFrontHoop) return { error: "This cage has no front hoop, so no roof rails." };
+      const fl = frontCorner(true), fr = frontCorner(false);
+      const mainTop = (sideLeft) => hoop.filter((n) => (sideLeft ? nodes[n][1] < yMid : nodes[n][1] > yMid))
+        .sort((a, b) => (nodes[b][2] + 0.5 * Math.abs(nodes[b][1] - yMid)) - (nodes[a][2] + 0.5 * Math.abs(nodes[a][1] - yMid)))[0];
+      const ml = mainTop(true), mr = mainTop(false);
+      if (fl == null || fr == null || ml == null || mr == null) return { error: "No roof rails on the cage as drawn." };
+      const f = spec.at === "front" ? 0.2 : spec.at === "rear" ? 0.8 : 0.5;
+      const xF = (nodes[fl][0] + nodes[fr][0]) / 2, xM = (nodes[ml][0] + nodes[mr][0]) / 2;
+      const xc = xF + f * (xM - xF);
+      // (the rails' width there: between where each side's corners are, at that share of the way)
+      const yAt = (a, b) => nodes[a][1] + f * (nodes[b][1] - nodes[a][1]);
+      const yl = yAt(fl, ml), yr = yAt(fr, mr);
+      topPlate(xc, Math.min(yl, yr) - 30, Math.max(yl, yr) + 30, 100);
     } else if (spec.kind === "front_vertical") {
       if (!hasFrontHoop) return { error: "This cage has no front hoop." };
       const cl = frontCorner(true), cr = frontCorner(false);
@@ -2405,17 +2498,27 @@
       const label = spec.fileLabel || String(spec.file || "").replace(/\.stl$/i, "");
       if (!spec.file || !spec.point) return { error: "Pick a point on a tube of the cage: click it on the 3D model." };
       const bi = bars.findIndex((b) => b.file === spec.file);
-      if (bi < 0) return { error: "This cage has no " + label + " to push on." };
-      // The tube's nearest point to the one picked.
-      let best = null;
-      elems.forEach((e, i) => {
-        if (e.bar !== bi) return;
-        const p1 = nodes[e.n1], ab = sub(nodes[e.n2], p1);
-        const t = Math.max(0, Math.min(1, dot(sub(spec.point, p1), ab) / (dot(ab, ab) || 1)));
-        const p = add(p1, mul(ab, t)), d = dist(p, spec.point);
-        if (!best || d < best.d) best = { i, p, d };
-      });
-      if (!best || best.d > 150) return { error: "The point picked isn't on this cage's " + label + " as drawn." };
+      // The tube's nearest point to the one picked (bar: that one, or any).
+      const nearestOn = (bar) => {
+        let best = null;
+        elems.forEach((e, i) => {
+          if (bar != null && e.bar !== bar) return;
+          const p1 = nodes[e.n1], ab = sub(nodes[e.n2], p1);
+          const t = Math.max(0, Math.min(1, dot(sub(spec.point, p1), ab) / (dot(ab, ab) || 1)));
+          const p = add(p1, mul(ab, t)), d = dist(p, spec.point);
+          if (!best || d < best.d) best = { i, p, d };
+        });
+        return best;
+      };
+      let best = bi >= 0 ? nearestOn(bi) : null;
+      // (A test made on another cage: the tube there, whatever this cage's is
+      // made of -- a halo's side where a 253-3 has its lateral, a tube drawn in
+      // other pieces. The one passing nearest the point picked, within 10 cm.)
+      if (!best || best.d > 150) {
+        const any = nearestOn(null);
+        if (any && any.d <= 100) best = any;
+        else return { error: bi < 0 ? "This cage has no " + label + " to push on." : "The point picked isn't on this cage's " + label + " as drawn." };
+      }
       // (a node there: the tube split at it, unless one's already within 5 mm)
       const e = elems[best.i];
       let cn = dist(best.p, nodes[e.n1]) < 5 ? e.n1 : dist(best.p, nodes[e.n2]) < 5 ? e.n2 : -1;
@@ -2454,7 +2557,13 @@
       // behind it, reached as it goes in -- not a tube further ahead, nor the far side of the car)
       const depth = (n) => dot(sub(nodes[n], c), dir);
       const near = under.filter((n) => depth(n) >= -100 && depth(n) <= 250);
-      if (!near.length) return { error: "No tube under the plate: make it bigger, or pick a point nearer where it should push." };
+      if (!near.length) {
+        const error = "No tube under the plate: make it bigger, or pick a point nearer where it should push.";
+        // (setting it up: the plate still drawn where it is, to resize it from there)
+        if (!opts.preview) return { error };
+        return { error, preview: true, kind: spec.kind, limit: test.limit, fia: test.fia, dir,
+          stamp: { center: sub(c, mul(dir, R + 20)), a, b, halfA, halfB, dir, move: 0 } };
+      }
       const h = Math.min(...near.map(depth));
       contacts = near.filter((n) => depth(n) <= h + 30);
       pending = near.filter((n) => depth(n) > h + 30).map((n) => [n, depth(n) - h]);
@@ -2603,7 +2712,8 @@
     // (a preview with no plate yet -- no point picked: the cage alone, as it is)
     if (result.error && job.opts && job.opts.preview) {
       const opts2 = Object.assign({}, DEFAULT_FILES, job.opts);
-      return { result: { error: result.error, preview: true, marks: [], gussetOffsets: gussetOffsets(frame, opts2.gussets || []), gussetTris: gussetTriangles(frame, opts2.gussets || []) },
+      return { result: { error: result.error, preview: true, stamp: result.stamp || null, limit: result.limit, fia: result.fia, dir: result.dir,
+        marks: [], gussetOffsets: gussetOffsets(frame, opts2.gussets || []), gussetTris: gussetTriangles(frame, opts2.gussets || []) },
         curves: elementCurves(frame, { u: frame.nodes.map(() => [0, 0, 0]) }, 4), frames: null };
     }
     if (result.error) return { result, curves: [], frames: null };

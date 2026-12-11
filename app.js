@@ -11863,6 +11863,24 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const p = LOAD_TEST_PLATES.find(([id]) => id === c.plate);
     return p && p[2] ? [p[2], p[3]] : [c.plateW > 0 ? c.plateW : 450, c.plateH > 0 ? c.plateH : 250];
   }
+  // A plate across the cage (center "middle"): its size, made wide enough to
+  // reach the point picked -- and so its mirror image on the other side --
+  // from the cage's middle: a custom size, shown as it is. (The plate's side
+  // across the car: its width, or its length if it's turned 45° or more.)
+  // A patch for lt.custom, or null (no point picked, or already that wide).
+  function loadTestAcrossPatch(c) {
+    if (!c || !c.point || !window.CageView || !window.CageView.stressGeometry) return null;
+    const geo = window.CageView.stressGeometry();
+    const feet = geo && geo.feet || [];
+    if (!feet.length) return null;
+    const ym = feet.reduce((t, f) => t + (f.min[1] + f.max[1]) / 2, 0) / feet.length;
+    const need = Math.ceil((2 * Math.abs(c.point[1] - ym) + 150) / 10) * 10;
+    const [w, h] = loadTestCustomDims(c);
+    const rz = Math.abs(+c.rz || 0) % 180;
+    const turned = rz > 45 && rz < 135; // (its length across the car, not its width)
+    if ((turned ? w : h) >= need) return null;
+    return turned ? { plate: "custom", plateW: need, plateH: h } : { plate: "custom", plateW: w, plateH: need };
+  }
   // The push's angles, degrees: a push straight down (from the top) turned rx
   // about the car's long axis (X: 90 tilts it to push toward the right -- from
   // the left; -90 from the right), then ry about the axis across it (Y: 90 from
@@ -12149,6 +12167,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const lt = loadTestState();
       lt.custom = Object.assign({}, lt.custom || loadTestDefaultCustom(), {
         file: hit.file, fileLabel: loadTestBarLabel(hit.file), point: hit.point.map((x) => Math.round(x * 10) / 10) });
+      // (across the cage: wide enough for the point picked now)
+      if (lt.custom.center === "middle") Object.assign(lt.custom, loadTestAcrossPatch(lt.custom));
       loadTestStopPick();
       render();
     });
@@ -12163,6 +12183,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   const LOAD_TEST_SCALES = [1, 5, 10, 20, 50, 100, 200, 500];
   let loadTestRun = null; // { key, spec, result, curves, assumed, cage: { geo, sections, pillarGusset } }
   let loadTestPreviewKey = null; // (the test being set up, as last drawn: see syncLoadTest)
+  let loadTestPreviewError = null; // (what that preview found wrong, if anything: shown above the model)
   let loadTestShown = false;
   let loadTestBusy = false;
   // The cage kept for comparison: its geometry as the model drew it then
@@ -12245,6 +12266,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     }
     if (lt.group === "dash") return { kind: "dash", side: lt.side, from: lt.dashFrom || "side" };
     if (lt.group === "a_pillar") return Object.assign({ kind: "a_pillar", side: lt.side }, lt.pillarAt && lt.pillarAt !== "middle" ? { at: lt.pillarAt } : {});
+    if (lt.group === "roof") return { kind: "roof", side: "left", at: ["front", "rear"].includes(lt.roofAt) ? lt.roofAt : "middle" };
     if (lt.group === "wrc") return { kind: lt.wrcKind, side: lt.side || "left" };
     const from = lt.from === "bottom" ? "bottom" : /^main_hoop/.test(lt.foot) ? "side" : lt.from;
     return { kind: "foot", foot: lt.foot, from };
@@ -12659,7 +12681,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // colors, its gussets), as it is, with the plate where it'll push and the
     // way it'll push (a preview from stress.js: nothing solved).
     if (lt.mode !== "all") {
-      syncLoadTestViewer(true, "Setting up a new test: the plate and where it pushes. It runs in the test library.");
+      // (what the preview found wrong, if anything: no tube under the plate, say)
+      const setupText = (err) => "Setting up a new test: " + (err || "the plate and where it pushes. It runs in the test library.");
+      syncLoadTestViewer(true, setupText(loadTestPreviewError));
       if (window.CageView.showCompare) window.CageView.showCompare(null, null);
       const spec = loadTestSpec(lt), weightKg = loadTestWeightKg() || 1200;
       window.CageView.onReady(() => setTimeout(() => {
@@ -12680,6 +12704,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
           limit: r.stamp ? r.limit : 0, fia: r.fia, fileColors: loadTestFileColors({ sections }), gussets: geo.gussetMeshes || [],
           gussetOffsets: r.gussetOffsets, gussetTris: r.gussetTris });
         loadTestShown = true;
+        if ((r.error || null) !== loadTestPreviewError) { loadTestPreviewError = r.error || null; syncLoadTestViewer(true, setupText(loadTestPreviewError)); }
       }, 0));
       return;
     }
@@ -12817,6 +12842,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       case "front_center_rear": return "3.5 × " + w + " daN pushed toward the front on the middle of the front hoop's top by an upright 250 × 250 mm plate, from the rear.";
       case "main_center": return "3.5 × " + w + " daN pushed straight down on the middle of the main hoop's top by a 250 × 250 mm plate.";
       case "front_center": return "3.5 × " + w + " daN pushed straight down on the middle of the front hoop's top by a 250 × 250 mm plate.";
+      case "roof": return "3.5 × " + w + " daN pushed straight down on the roof, across both roof rails, by a 200 mm plate as wide as the cage, " +
+        ({ front: "a fifth of the way back from the front hoop's top corners", rear: "a fifth of the way forward from the main hoop's" }[spec.at] || "halfway between the front hoop's top corners and the main hoop's") + ".";
       case "a_pillar": return "3.5 × " + w + " daN striking the " + (spec.at === "top" ? "top" : spec.at === "bottom" ? "bottom" : "middle") + " of the " + side + " A-pillar (the front hoop's windshield lateral) from the front" + (spec.at ? ", a 150 mm plate a few cm from its " + spec.at + " end." : ".");
       case "dash": return "3.5 × " + w + " daN striking the " + side + " end of the dash bar, where it meets the front hoop's leg, " + (spec.from === "front" ? "from the front" : spec.from === "45" ? "at 45°, from the front and the side" : "from the side") + ".";
       case "front_side": return "3.5 × " + w + " daN pushed in on the front hoop's " + side + " pillar, 550 mm above its foot: the FIA's side load test, on the front hoop.";
@@ -12956,6 +12983,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (its top, its middle -- the first one, its spec without "at" -- and its bottom)
     [["top", "Top"], ["middle", "Middle"], ["bottom", "Bottom"]].forEach(([at, A]) =>
       sides.forEach(([s, S]) => add("A-pillar strike", A, S, Object.assign({ kind: "a_pillar", side: s }, at === "middle" ? {} : { at }))));
+    // (straight down across both roof rails, near the front hoop, halfway and near the main hoop)
+    [["front", "Front"], ["middle", "Middle"], ["rear", "Rear"]].forEach(([at, A]) => add("Roof", A, "vertical", { kind: "roof", side: "left", at }));
     sides.forEach(([s, S]) => add("Side impact", "Main hoop", S, { kind: "main_side", side: s }));
     sides.forEach(([s, S]) => add("Side impact", "Door bars", S, { kind: "side_impact", side: s }));
     sides.forEach(([s, S]) => add("Side impact", "Upper lateral", S, { kind: "lateral_side", side: s }));
@@ -13093,6 +13122,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (/^(main|front)_center(_front|_rear)?$/.test(k)) return { group: k.split("_")[0], load: "center", centerPush: k.split("_")[2] || "down", side: spec.side };
     if (/^(main|front)_(vertical|center|side)$/.test(k) && k !== "main_side") { const [g, l] = k.split("_"); return { group: g, load: l, side: spec.side }; }
     if (k === "a_pillar") return { group: "a_pillar", side: spec.side, pillarAt: spec.at || "middle" };
+    if (k === "roof") return { group: "roof", side: "left", roofAt: spec.at || "middle" };
     if (/^wrc_/.test(k)) return { group: "wrc", wrcKind: k, side: spec.side };
     if (k === "strut") return { group: "strut", side: spec.side, strutFrom: spec.from };
     if (k === "main_side") return { group: "side_impact", impact: "main", side: spec.side };
@@ -14024,9 +14054,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     rows.push(["Centered", el("div", { class: "load-test-controls" }, [
       el("div", { class: "load-test-seg" }, [
         btn("On the point picked", () => setC({ center: null }), !mid),
-        btn("Across the cage", () => setC({ center: "middle" }), mid, "The plate slid across the car to the cage's middle, level with the point picked: across the roof, it pushes on both sides at once"),
+        btn("Across the cage", () => setC(Object.assign({ center: "middle" }, loadTestAcrossPatch(Object.assign({}, c, { center: "middle" })))), mid, "The plate slid across the car to the cage's middle, level with the point picked: across the roof, it pushes on both sides at once"),
       ]),
-      mid ? el("span", { class: "load-test-muted" }, ["Make the plate wide enough across to reach the tubes on both sides: a custom size."]) : null,
+      mid ? el("span", { class: "load-test-muted" }, ["Made wide enough to reach the tube picked and its mirror image on the other side: a custom size, which you can change."]) : null,
     ])]);
     const preset = loadTestCustomPreset(c);
     // (the angles: from a push straight down -- presets, then each angle by slider, number or -/+)
@@ -14119,7 +14149,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (Strut towers: only with a bar reaching them)
     const hasStrut = loadTestHasStrut(loadTestRun && loadTestRun.cage && loadTestCageKey(loadTestRun) === loadTestCurrentCageKey ? loadTestRun.cage : null);
     if (lt.group === "strut" && !hasStrut) lt.group = "main";
-    if (all) rows.push(["Where", seg([["main", "Main hoop"], ["front", "Front hoop"], ["a_pillar", "A-pillar strike"], ["side_impact", "Side impact"], ["dash", "Dash bar"]].concat(hasStrut ? [["strut", "Strut towers"]] : [], [["foot", "Feet"], ["custom", "Custom"]]), lt.group, "group")]);
+    if (all) rows.push(["Where", seg([["main", "Main hoop"], ["front", "Front hoop"], ["a_pillar", "A-pillar strike"], ["roof", "Roof"], ["side_impact", "Side impact"], ["dash", "Dash bar"]].concat(hasStrut ? [["strut", "Strut towers"]] : [], [["foot", "Feet"], ["custom", "Custom"]]), lt.group, "group")]);
     if (lt.group !== "custom" && state.loadTestPicking) loadTestStopPick();
     if (lt.group === "custom") {
       loadTestCustomRows(lt, rows);
@@ -14141,6 +14171,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     } else if (lt.group === "a_pillar") {
       rows.push(["On", seg([["top", "Top"], ["middle", "Middle"], ["bottom", "Bottom"]], lt.pillarAt || "middle", "pillarAt")]);
       rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
+    } else if (lt.group === "roof") {
+      rows.push(["On", seg([["front", "Front"], ["middle", "Middle"], ["rear", "Rear"]], lt.roofAt || "middle", "roofAt")]);
     } else if (lt.group === "strut") {
       rows.push(["Side", seg([["left", "Left"], ["right", "Right"]], lt.side, "side")]);
       rows.push(["From", seg([["front", "The front"], ["side", "The side"], ["top", "The top"], ["bottom", "The bottom"]], lt.strutFrom || "front", "strutFrom")]);
