@@ -1462,7 +1462,7 @@
     const orig = nodes.map((p) => p.slice());
     let sTot = 0, rTot = 0;
     const marks = [];
-    let events = 0, stopped = false, why = null, reachedTarget = false;
+    let events = 0, stopped = false, why = null, reachedTarget = false, foldPending = false;
     const hingedAt = new Set(); // node + bar with a hinge (the tube's other end there stays rigid)
     const BIG = 1e9;
     // Compression's share of the geometric stiffness: all of it until the
@@ -1686,7 +1686,11 @@
         // (The cage as a whole no longer stable -- it buckles sideways, a hoop with no diagonal folding over: it gives way.)
         if (!step) {
           why = "unstable";
-          if (depth > 0 || folding || !seedFold(F, sp)) return false;
+          // (In what an event shed, the stamp held: the fold's started from the
+          // step itself, once back out of it -- see foldPending -- not here: it
+          // ended the push there, the fold never shown.)
+          if (depth > 0) { if (!folding) foldPending = true; return false; }
+          if (folding || !seedFold(F, sp)) return false;
           continue; // (on past it, folding)
         }
         const maxDu = step.du.reduce((m, u) => Math.max(m, Math.abs(u[0]), Math.abs(u[1]), Math.abs(u[2])), 0);
@@ -1906,7 +1910,10 @@
     let peak = 0, sPeak = 0;
     snap();
     for (let i = 0; i < 600 && sTot < MAX_PUSH; i++) {
-      const ok = advance(residual(), ds, 0);
+      foldPending = false;
+      let ok = advance(residual(), ds, 0);
+      // (unstable in what an event shed: the fold started here, and on -- as when the step itself is)
+      if (!ok && foldPending && !folding && !stopped) { foldPending = false; ok = seedFold(); }
       engage();
       snap();
       if (!ok) break;
@@ -2031,8 +2038,10 @@
   const R = 25; // (about a tube's radius: where a plate's face sits off the axes)
 
   function runTest(frame, spec, opts) {
-    const test = TESTS[spec.kind];
-    if (!test) return { error: "Unknown load." };
+    const test0 = TESTS[spec.kind];
+    if (!test0) return { error: "Unknown load." };
+    // (A custom test: a deflection limit of its own, mm, if it sets one.)
+    const test = spec.kind === "custom" && spec.limit > 0 ? Object.assign({}, test0, { limit: spec.limit }) : test0;
     const w = (opts.weightKg || 1200) + 150;
     // (A custom test: a multiple of w of its own, or a fixed force in daN.)
     const custom = spec.kind === "custom";

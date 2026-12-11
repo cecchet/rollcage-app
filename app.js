@@ -11908,6 +11908,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (only when it's across the cage: a test saved before keeps its key)
     if (c.center === "middle") s.center = "middle";
     if (s.forceMode === "daN") s.daN = c.daN > 0 ? c.daN : 5000; else s.factor = c.factor > 0 ? c.factor : 3.5;
+    // (its own deflection limit, mm: only when set -- else the 50 mm reference, and a test saved before keeps its key)
+    if (c.limit > 0) s.limit = c.limit;
     return s;
   }
   // The preset it is exactly, if any (straight up or down: whatever its angle around).
@@ -12543,11 +12545,11 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const r = loadTestRun && loadTestRun.result;
     const factor = loadTestScale(r && !r.error ? r : null, scaleSetting);
     if (r && !r.error) {
-      window.CageView.showStress({ curves: loadTestRun.curves, frames: loadTestRun.curves.frames, stamp: r.stamp, fixed: r.fixed, marks: r.marks, scale: factor, limit: r.limit, fia: r.fia, fileColors: loadTestFileColors(loadTestRun.cage), gussets: loadTestGussetMeshes(loadTestRun.cage), gussetOffsets: r.gussetOffsets, gussetTris: r.gussetTris });
+      window.CageView.showStress({ curves: loadTestRun.curves, frames: loadTestRun.curves.frames, peak: r.peak, stamp: r.stamp, fixed: r.fixed, marks: r.marks, scale: factor, limit: r.limit, fia: r.fia, fileColors: loadTestFileColors(loadTestRun.cage), gussets: loadTestGussetMeshes(loadTestRun.cage), gussetOffsets: r.gussetOffsets, gussetTris: r.gussetTris });
     }
     const kr = loadTestKeptRun && loadTestKeptRun.result;
     window.CageView.showCompare(loadTestCompareEl, loadTestKept && kr && !kr.error && loadTestCompareEl && loadTestCompareEl.isConnected
-      ? { curves: loadTestKeptRun.curves, frames: loadTestKeptRun.curves.frames, stamp: kr.stamp, fixed: kr.fixed, marks: kr.marks, scale: factor, limit: kr.limit, fia: kr.fia, fileColors: loadTestFileColors(loadTestKeptCage()), gussets: loadTestGussetMeshes(loadTestKept), gussetOffsets: kr.gussetOffsets, gussetTris: kr.gussetTris } : loadTestKeptRestSpec());
+      ? { curves: loadTestKeptRun.curves, frames: loadTestKeptRun.curves.frames, peak: kr.peak, stamp: kr.stamp, fixed: kr.fixed, marks: kr.marks, scale: factor, limit: kr.limit, fia: kr.fia, fileColors: loadTestFileColors(loadTestKeptCage()), gussets: loadTestGussetMeshes(loadTestKept), gussetOffsets: kr.gussetOffsets, gussetTris: kr.gussetTris } : loadTestKeptRestSpec());
     return factor;
   }
   function loadTestGeoKey(geo) {
@@ -12619,28 +12621,34 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // it -- and for the kept cage -- while Part 9 is open; puts the model back otherwise.
   // On the model while Part 9 is open: its numbers on it (as the kept cage's
   // view has), and no Ghost bars / Occupants (nothing for them to do there).
-  // Each 3D view's numbers at the step it shows (cage_view.js onStressStep):
-  // the force, how far the plate has pushed in, and -- from the step it gives
-  // way -- the most it held. Also on the exported video.
-  const loadTestStepTexts = { main: null, compare: null }; // { text, gave } or null
-  function loadTestStepInfo(view, k, frames) {
-    if (k == null || !frames || !frames[k]) return null;
-    const f = frames[k];
+  // Each 3D view's numbers at the step it shows (cage_view.js onStressStep --
+  // both views at the same force, step for step): the force, in green once
+  // past the test's reference (FIA) force; how far the plate has pushed in,
+  // in red once past its limit; and from the step it gives way, the most it
+  // held. Also on the exported video.
+  const loadTestStepTexts = { main: null, compare: null }; // { parts: [{ text, cls }] } or null
+  function loadTestStepInfo(view, fr, past, F, held) {
+    if (!fr) return null;
     const run = view === "main" ? loadTestRun : loadTestKeptRun;
-    const r = run && run.curves && run.curves.frames === frames ? run.result : null;
-    let text = loadTestDaN(Math.abs(f.R)) + " · " + f.s.toFixed(1) + " mm", gave = false;
-    if (r && !r.error && (r.toFailure ? !loadTestHeldToEnd(r) : r.collapsed)) {
-      // (from the step it held the most at: the solver's peak -- a last step
-      // that didn't converge can read a touch over it)
-      let kPeak = frames.findIndex((g) => Math.abs(g.R) >= r.peak * (1 - 1e-6));
-      if (kPeak < 0) kPeak = frames.length - 1;
-      if (k >= kPeak) { text += " · gave way at " + loadTestDaN(r.peak); gave = true; }
-    }
-    return { text, gave };
+    const r = run && run.result && !run.result.error ? run.result : null;
+    // (the force pushing, the same on both views: past what a cage holds, it folds on under it)
+    const R = F != null ? F : Math.abs(fr.R);
+    const parts = [
+      { text: loadTestDaN(R), cls: r && r.force > 0 && R > r.force * (1 + 1e-6) ? "ok" : "" },
+      { text: " · ", cls: "" },
+      // (held: past its last computed step, given way -- the fold not followed further: at least that far)
+      { text: fr.s.toFixed(1) + (held ? "+" : "") + " mm", cls: r && r.limit > 0 && fr.s > r.limit ? "over" : "" },
+    ];
+    const gave = !!(past && r && (r.toFailure ? !loadTestHeldToEnd(r) : r.collapsed));
+    if (gave) parts.push({ text: " · ", cls: "" }, { text: "gave way at " + loadTestDaN(r.peak), cls: "over" });
+    return { parts, gave };
   }
-  function syncLoadTestStep(view, k, frames) {
-    const info = loadTestStepInfo(view, k, frames);
+  function syncLoadTestStep(view, fr, past, F, held) {
+    const info = loadTestStepInfo(view, fr, past, F, held);
     loadTestStepTexts[view] = info;
+    // (From the step it gives way: its view framed in red, flashing a moment -- style.css .load-test-failed.)
+    const box = view === "main" ? document.getElementById("cageViewerContainer") : loadTestCompareEl;
+    if (box) box.classList.toggle("load-test-failed", !!(info && info.gave) && (view !== "main" || !!document.querySelector("#cageViewerContainer .cage-viewer-badges.load-test-on")));
     let node;
     if (view === "main") {
       const badges = document.querySelector("#cageViewerContainer .cage-viewer-badges");
@@ -12648,6 +12656,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       if (!node && badges && info) {
         node = document.createElement("div");
         node.id = "cageViewerLoadTestStep";
+        node.className = "cage-viewer-load-info cage-viewer-load-step";
         badges.appendChild(node);
       }
       if (node && badges && !badges.classList.contains("load-test-on")) { node.hidden = true; return; }
@@ -12657,8 +12666,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       if (!node && info) { node = el("div", { class: "load-test-step-badge" }); loadTestCompareEl.appendChild(node); }
     }
     if (!node) return;
-    node.className = (view === "main" ? "cage-viewer-load-info cage-viewer-load-step" : "load-test-step-badge") + (info && info.gave ? " over" : "");
-    node.textContent = info ? info.text : "";
+    node.innerHTML = "";
+    if (info) info.parts.forEach((p) => node.appendChild(el("span", p.cls ? { class: "load-test-step-" + p.cls } : {}, [p.text])));
     node.hidden = !info;
   }
   if (window.CageView && window.CageView.onStressStep) window.CageView.onStressStep(syncLoadTestStep);
@@ -12978,14 +12987,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     return (x >= 1.995 ? x.toFixed(1) + " times" : Math.round(x * 100) + "% of") + " the " + (r.fia ? "FIA test force" : "reference load") + ", " + loadTestDaN(r.force);
   }
   function loadTestHeldToEnd(r) { return !!r.toFailure && r.drawnMove >= 195 && r.peakMove >= r.drawnMove - 10; }
-  // One line for a result: on the model, for the kept cage.
-  function loadTestSummary(r) {
-    const counts = [[r.hinges.length, "bends", "bend", " for good"], [r.ruptures.length, "breaks", "break", ""], [r.buckled.length, "buckles", "buckle", ""]].filter(([n]) => n)
-      .map(([n, one, many, tail]) => n + " tube" + (n > 1 ? "s " + many : " " + one) + tail);
-    if (r.toFailure) return (loadTestHeldToEnd(r) ? "Still holds " : "Gives way at ") + loadTestDaN(r.peak) + " (" + loadTestTimesTest(r) + "), at " + r.deflection.toFixed(1) + " mm" + (counts.length ? ": " + counts.join(", ") : "") + ".";
-    return (r.collapsed ? "Holds at most " + loadTestDaN(r.peak) + " (" + Math.round(r.reached * 100) + "% of the load), at " + r.deflection.toFixed(1) + " mm"
-      : r.deflection.toFixed(1) + " mm deflection") + (counts.length ? ": " + counts.join(", ") : ", every tube elastic") + ".";
-  }
+
   // The two cages' names when comparing: the open one's and the kept one's.
   function loadTestCageName() { return (state.vehicle.name || "").trim() || "This " + NOUN; }
   // (The same cage kept before a design change: told apart as the kept one.)
@@ -13416,6 +13418,15 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         const w = Math.round((c.width / c.height) * H);
         cols.push({ x, w });
         if (c.width && c.height) ctx.drawImage(c, x, 0, w, H);
+        // (given way: framed in red, as on screen)
+        const gaveV = !endCard && loadTestStepTexts[view] && loadTestStepTexts[view].gave;
+        if (gaveV) {
+          ctx.fillStyle = "rgba(229,72,77,0.14)";
+          ctx.fillRect(x, 0, w, H);
+          ctx.strokeStyle = "#e5484d";
+          ctx.lineWidth = 6 * k;
+          ctx.strokeRect(x + 3 * k, 3 * k, w - 6 * k, H - 6 * k);
+        }
         if (comparing) {
           ctx.font = "600 " + Math.round(22 * k) + "px system-ui, sans-serif";
           const tw = ctx.measureText(name).width;
@@ -13431,12 +13442,16 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         const si = !endCard && loadTestStepTexts[view];
         if (si) {
           ctx.font = "600 " + Math.round(19 * k) + "px system-ui, sans-serif";
-          const y = (comparing ? 56 : 12) * k, tw = ctx.measureText(si.text).width;
+          const y = (comparing ? 56 : 12) * k, tw = si.parts.reduce((t, p) => t + ctx.measureText(p.text).width, 0);
           ctx.fillStyle = "rgba(20,23,28,0.75)";
           ctx.fillRect(x + 12 * k, y, tw + 20 * k, 32 * k);
-          ctx.fillStyle = si.gave ? "#ff8b83" : "#e7eaee";
           ctx.textBaseline = "middle";
-          ctx.fillText(si.text, x + 22 * k, y + 16 * k);
+          let tx = x + 22 * k;
+          si.parts.forEach((p) => {
+            ctx.fillStyle = p.cls === "over" ? "#ff8b83" : p.cls === "ok" ? "#6fdc8c" : "#e7eaee";
+            ctx.fillText(p.text, tx, y + 16 * k);
+            tx += ctx.measureText(p.text).width;
+          });
         }
         x += w;
       });
@@ -13837,7 +13852,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         if (loadTestReportCancel) break;
         t.r = out.result;
         if (!t.r.error) {
-          window.CageView.showStress({ curves: out.curves, frames: out.curves.frames, stamp: t.r.stamp, fixed: t.r.fixed, marks: t.r.marks, scale: 1, limit: t.r.limit, fia: t.r.fia, fileColors: loadTestFileColors(cage), gussets: loadTestGussetMeshes(cage), gussetOffsets: t.r.gussetOffsets, gussetTris: t.r.gussetTris });
+          window.CageView.showStress({ curves: out.curves, frames: out.curves.frames, peak: t.r.peak, stamp: t.r.stamp, fixed: t.r.fixed, marks: t.r.marks, scale: 1, limit: t.r.limit, fia: t.r.fia, fileColors: loadTestFileColors(cage), gussets: loadTestGussetMeshes(cage), gussetOffsets: t.r.gussetOffsets, gussetTris: t.r.gussetTris });
           await frame();
           t.img = window.CageView.stressSnapshot({ from: loadTestReportView(t.spec, t.r), focus: t.r.stamp && t.r.stamp.center, maxWidth: 900 });
         }
@@ -14155,6 +14170,13 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         ? el("span", {}, [el("input", { type: "number", min: "10", max: "100000", step: "100", value: String(c.daN > 0 ? c.daN : 5000), class: "load-test-num", "aria-label": "Force, daN", onchange: (e) => setC({ daN: Math.max(10, parseFloat(e.target.value) || 5000) }) }), " daN"])
         : el("span", {}, [el("input", { type: "number", min: "0.1", max: "20", step: "0.1", value: String(c.factor > 0 ? c.factor : 3.5), class: "load-test-num", "aria-label": "Multiple of w", onchange: (e) => setC({ factor: Math.max(0.1, parseFloat(e.target.value) || 3.5) }) }), " × w"]),
     ])]);
+    // Its deflection limit: how far the plate may push in under the force (50 mm by default, the FIA's for most of its tests).
+    const defLimit = (window.CageStress && window.CageStress.TESTS.custom.limit) || 50;
+    rows.push(["Limit", el("div", { class: "load-test-controls" }, [
+      el("span", {}, [el("input", { type: "number", min: "1", max: "200", step: "5", value: String(c.limit > 0 ? c.limit : defLimit), class: "load-test-num", "aria-label": "Deflection limit, mm",
+        onchange: (e) => { const v = Math.round(parseFloat(e.target.value)); setC({ limit: v > 0 && v !== defLimit ? Math.min(200, v) : 0 }); } }), " mm"]),
+      el("span", { class: "load-test-muted" }, ["how far it may push in under the force (" + defLimit + " mm by default)"]),
+    ])]);
     const nameIn = el("input", { type: "text", class: "load-test-name", placeholder: "Custom test " + (saved.length + 1), value: lt.customName || "", "aria-label": "Test name",
       oninput: (e) => { lt.customName = e.target.value; } });
     const nameOf = () => (nameIn.value || "").trim() || "Custom test " + (saved.length + (c.id ? 0 : 1));
@@ -14249,7 +14271,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // (A rear foot's "from the rear" is spec.from "front"/"rear": both mean along the car.)
     if (lt.group === "foot" && /^backstay/.test(lt.foot) && lt.from === "rear") lt.from = "front";
     const spec = loadTestSpec(lt);
-    const test = window.CageStress && window.CageStress.TESTS[spec.kind];
+    const test0 = window.CageStress && window.CageStress.TESTS[spec.kind];
+    // (a custom test's own deflection limit, if it sets one)
+    const test = test0 && spec.limit > 0 ? Object.assign({}, test0, { limit: spec.limit }) : test0;
     const weightEntered = loadTestWeightKg();
     const w = Math.round((weightEntered || 1200) + 150);
     // The force: a slider in daN, 0 to twice the test's own load, marked at
@@ -14287,11 +14311,11 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         !lt.toFailure && Math.abs(cur - def) >= step / 2 ? el("button", { class: "btn small secondary", onclick: () => set({ forceRatio: 1 }) }, ["Back to " + fmt(def)]) : null,
         // Or pushed on until the cage gives way, however far past that.
         el("button", { class: "btn small" + (lt.toFailure ? "" : " secondary"), "aria-pressed": lt.toFailure ? "true" : "false",
-          title: lt.toFailure ? "Back to the force on the slider" : "Push on until the cage gives way (up to 200 mm), whatever force it takes",
+          title: lt.toFailure ? "Back to the force on the slider" : "Push on until the cage gives way or reaches 200 mm of deflection, whatever force it takes",
           onclick: () => set({ toFailure: !lt.toFailure }) }, [lt.toFailure ? "Pushing to failure" : "Push to failure"]),
       ])]);
       // What the test is, right under its force.
-      rows.push([null, el("p", { class: "load-test-what" }, [(lt.toFailure ? "Pushed until the cage gives way (up to 200 mm), on the same place: " : "") + loadTestDescription(spec, w) + " (w = car weight in kg + 150 kg.) " +
+      rows.push([null, el("p", { class: "load-test-what" }, [(lt.toFailure ? "Pushed until the cage gives way or reaches 200 mm of deflection, on the same place: " : "") + loadTestDescription(spec, w) + " (w = car weight in kg + 150 kg.) " +
         (test.fia ? "FIA limit: " + test.limit + " mm under load, and no breakage." : "Not an FIA test: " + test.limit + " mm, the FIA's limit for its own tests, as a reference."),
         loadTestArticleLink(spec.kind, " "),
         test.wrc ? " The FIA's crash tests are dynamic -- the car moving into a pole or an impactor, judged on intrusion and energy absorbed: this is a static push on the same place, to compare designs." : ""])]);
@@ -14411,9 +14435,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     }
     box.innerHTML = "";
     kids.forEach((k) => k && box.appendChild(k));
-    syncLoadTestViewer(true, loadTestBusy || !r ? "Computing…" : r.error ? r.error : loadTestSummary(r), r && !r.error && !r.toFailure && (r.collapsed || r.deflection > r.limit));
+    // (no summary over the model: its numbers step by step instead, syncLoadTestStep -- the results below, the bars' hover)
+    syncLoadTestViewer(true, loadTestBusy || !r ? "Computing…" : r.error ? r.error : "");
     // (Its name is in the box's header: "Comparing with <name>".)
-    setLoadTestKeptInfo(!kr ? "Computing…" : kr.error ? kr.error : loadTestSummary(kr));
+    setLoadTestKeptInfo(!kr ? "Computing…" : kr.error ? kr.error : "");
     fillLoadTestNotes(run);
     const tub = document.getElementById("loadTestTubing");
     if (tub) { tub.innerHTML = ""; if (run && run.cage) tub.appendChild(loadTestTubingLegend()); }

@@ -4226,23 +4226,33 @@
       const frames = spec.frames && spec.frames.length ? spec.frames : null;
       let update = null;
       if (frames) {
-        // The recorded steps, as the shared animation (stressAnim) says.
-        let lastK = -1;
+        // The recorded steps, as the shared animation (stressAnim) says: on
+        // the timeline both views share (stressTimeline), at the same force.
+        const view = spec.main ? "main" : "compare";
+        let lastK = null;
         update = () => {
-          const k = Math.round(stressAnim.t * (frames.length - 1));
-          if (k === lastK) return;
-          lastK = k;
-          colorize(frames[k]);
-          place(scale, frames[k]);
-          if (spec.main) stressAnim.notify(k, frames);
-          if (stressStepHook) stressStepHook(spec.main ? "main" : "compare", k, frames);
+          const tl = stressTimeline && stressTimeline[0] && stressTimeline[0][view] ? stressTimeline : null;
+          const n = tl ? tl.length : frames.length;
+          const k = Math.round(stressAnim.t * (n - 1));
+          const key = k + ":" + stressTimelineV;
+          if (key === lastK) return;
+          lastK = key;
+          const ref = tl ? tl[k][view] : { a: Math.min(k, frames.length - 1), b: Math.min(k, frames.length - 1), f: 0, past: false };
+          const fr = blendFrames(frames, ref);
+          colorize(fr);
+          place(scale, fr);
+          // (the force pushing: the same on both views, never going down -- a
+          // cage past the most it holds folds on under it)
+          const F = tl && tl[k].F != null ? tl[k].F : Math.abs(fr.R);
+          if (spec.main) stressAnim.notify(k, n, Object.assign({}, fr, { R: F }));
+          if (stressStepHook) stressStepHook(view, fr, !!ref.past, F, !!ref.held);
         };
         update();
       } else {
         // (no recorded steps -- a test being set up: still in its tubing colors)
         colorize(null);
         place(scale);
-        if (stressStepHook) stressStepHook(spec.main ? "main" : "compare", null, null);
+        if (stressStepHook) stressStepHook(spec.main ? "main" : "compare", null, false);
       }
       return { group, update, pick };
   }
@@ -4250,8 +4260,97 @@
   // recorded steps (t, 0 to 1), playing or not, how fast. Plays through in
   // about 4 s at speed 1, holds the end a moment, then starts over.
   // app.js told of the step each view shows (view "main" or "compare", the
-  // step k of frames), to write its numbers on it -- k null: none shown.
+  // step's frame -- its push s, mm --, whether it's past the most it held,
+  // and the force pushing, N), to write its numbers on it -- frame null: none shown.
   let stressStepHook = null;
+  // The two views' steps, side by side at the same force. Each view's
+  // recorded steps (frames) and the most it held (peak, N: its own steps'
+  // most if not given). The timeline: a step for each force either view
+  // reaches on the way up, to the stronger one's most -- each view drawn
+  // there, between its own 2 steps -- then the steps after each one's most
+  // (giving way), the weaker one's from where the force passes its most.
+  // Each step: { main, compare }: { a, b, f (its 2 frames and how far
+  // between), past (past its most) }. One view: its own steps.
+  const stressViews = { main: null, compare: null };
+  let stressTimeline = null, stressTimelineV = 0;
+  function stressPeakIndex(v) {
+    const fr = v.frames;
+    let kMax = 0;
+    fr.forEach((f, i) => { if (Math.abs(f.R) > Math.abs(fr[kMax].R)) kMax = i; });
+    // (the solver's peak: a last step that didn't converge can read a touch over it)
+    if (v.peak > 0) { const k = fr.findIndex((f) => Math.abs(f.R) >= v.peak * (1 - 1e-6)); if (k >= 0) return k; }
+    return kMax;
+  }
+  function buildStressTimeline() {
+    stressTimelineV++;
+    const vs = ["main", "compare"].filter((n) => stressViews[n]);
+    stressTimeline = null;
+    if (!vs.length) return;
+    const info = {};
+    vs.forEach((n) => {
+      const fr = stressViews[n].frames, kp = stressPeakIndex(stressViews[n]);
+      const lev = [];
+      let m = 0;
+      for (let k = 0; k <= kp; k++) { m = Math.max(m, Math.abs(fr[k].R)); lev.push(m); }
+      info[n] = { kp, lev, peak: lev[kp], n: fr.length, post: fr.length - 1 - kp };
+    });
+    if (vs.length === 1) {
+      const v = vs[0];
+      let m = 0;
+      stressTimeline = stressViews[v].frames.map((fr, k) => { m = Math.max(m, Math.abs(fr.R)); return { F: m, [v]: { a: k, b: k, f: 0, past: k >= info[v].kp } }; });
+      return;
+    }
+    const top = Math.max(info.main.peak, info.compare.peak);
+    const L = [];
+    vs.flatMap((v) => info[v].lev).sort((a, b) => a - b).forEach((x) => { if (!L.length || x - L[L.length - 1] > top * 1e-4) L.push(x); });
+    vs.forEach((v) => { const i = info[v]; i.over = L.filter((x) => x > i.peak * (1 + 1e-4)).length; });
+    const T = Math.max(0, ...vs.map((v) => info[v].post - info[v].over));
+    // (past its most: its own steps after it, one a step -- as fast as it
+    // gave way, not spread over the steps the other one still climbs --
+    // then held at its last: the fold isn't followed further)
+    const postRef = (v, q) => {
+      const i = info[v], k = i.kp + Math.min(q + 1, i.post);
+      // (held: past its last step -- it's gone in at least that far)
+      return { a: k, b: k, f: 0, past: true, held: q + 1 > i.post };
+    };
+    const riseRef = (v, x) => {
+      const i = info[v];
+      let b = i.lev.findIndex((y) => y >= x * (1 - 1e-6));
+      if (b < 0) b = i.kp;
+      const a = Math.max(0, b - 1), da = i.lev[b] - i.lev[a];
+      const f = b === a ? 0 : da > 0 ? Math.max(0, Math.min(1, (x - i.lev[a]) / da)) : 1;
+      return { a, b, f, past: b === i.kp && f >= 1 - 1e-9 };
+    };
+    stressTimeline = [];
+    const done = { main: 0, compare: 0 };
+    L.forEach((x) => {
+      const st = { F: x };
+      vs.forEach((v) => { st[v] = x > info[v].peak * (1 + 1e-4) ? postRef(v, done[v]++) : riseRef(v, x); });
+      stressTimeline.push(st);
+    });
+    for (let j = 0; j < T; j++) {
+      const st = { F: top };
+      vs.forEach((v) => { st[v] = postRef(v, done[v]++); });
+      stressTimeline.push(st);
+    }
+  }
+  function setStressView(view, spec) {
+    stressViews[view] = spec && spec.frames && spec.frames.length ? { frames: spec.frames, peak: spec.peak || 0 } : null;
+    buildStressTimeline();
+  }
+  // A step between 2 recorded ones (ref: a, b, f): its shape, colors and push.
+  function blendFrames(frames, ref) {
+    const A = frames[ref.a], B = frames[ref.b], f = ref.f;
+    if (ref.a === ref.b || f <= 1e-6) return A;
+    if (f >= 1 - 1e-6) return B;
+    const mix = (x, y) => x + (y - x) * f;
+    const u = new Float32Array(A.u.length);
+    for (let i = 0; i < u.length; i++) u[i] = mix(A.u[i], B.u[i]);
+    const disp = A.disp.map((d, ci) => d.map((p, j) => { const q = B.disp[ci][j]; return [mix(p[0], q[0]), mix(p[1], q[1]), mix(p[2], q[2])]; }));
+    // (broken -- 2 -- on one side: the nearer one's, not a color between)
+    const util = A.util.map((ut, ci) => Array.from(ut, (x, j) => { const y = B.util[ci][j]; return x >= 1.5 || y >= 1.5 ? (f < 0.5 ? x : y) : mix(x, y); }));
+    return { s: mix(A.s, B.s), R: mix(A.R, B.R), marks: f < 0.5 ? A.marks : B.marks, u, disp, util };
+  }
   function onStressStep(cb) { stressStepHook = cb; }
   const stressAnim = {
     t: 1, playing: true, speed: 1, last: 0, held: 0, n: 0, listeners: [],
@@ -4266,10 +4365,9 @@
       }
       this.t = Math.min(1, this.t + (dt * this.speed) / 4);
     },
-    notify(k, frames) {
-      this.n = frames.length;
-      const f = frames[k];
-      this.listeners.forEach((cb) => cb({ k, n: frames.length, s: f.s, R: f.R, playing: this.playing, speed: this.speed }));
+    notify(k, n, f) {
+      this.n = n;
+      this.listeners.forEach((cb) => cb({ k, n, s: f.s, R: f.R, playing: this.playing, speed: this.speed }));
     },
   };
   // For app.js's controls.
@@ -4318,7 +4416,8 @@
         stressUpdate = null;
         stressPick = null;
       }
-      if (!spec) { if (stressStepHook) stressStepHook("main", null, null); return; } // (app.js redraws the model with applyState)
+      setStressView("main", spec);
+      if (!spec) { if (stressStepHook) stressStepHook("main", null, false); return; } // (app.js redraws the model with applyState)
       Object.keys(meshes).forEach((f) => { meshes[f].visible = false; });
       const built = buildStress(Object.assign({}, spec, { main: true }));
       stressGroup = built.group;
@@ -4408,7 +4507,8 @@
         if (compare.renderer.domElement.parentNode) compare.renderer.domElement.parentNode.removeChild(compare.renderer.domElement);
         compare = null;
       }
-      if (!spec || !container) { if (stressStepHook) stressStepHook("compare", null, null); return; }
+      setStressView("compare", spec && container ? spec : null);
+      if (!spec || !container) { if (stressStepHook) stressStepHook("compare", null, false); return; }
       if (!compare) {
         const sc = new THREE.Scene();
         sc.background = scene.background.clone();
