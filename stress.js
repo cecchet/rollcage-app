@@ -1307,6 +1307,7 @@
     // (toFailure: no force to stop at -- pushed until the cage gives way,
     // on to MAX_PUSH; force still sizes the first steps.)
     const { nodes, elems, fixed, bars } = frame;
+    const nodes0 = nodes.map((p) => p.slice()); // (where they were: see seedFold)
     const fixedSet = new Set(fixed);
     const barsAt = new Map();
     bars.forEach((b, bi) => (b.nodes || []).forEach((n) => { if (!barsAt.has(n)) barsAt.set(n, new Set()); barsAt.get(n).add(bi); }));
@@ -1329,7 +1330,10 @@
           const i = elems.findIndex((e) => e.bar === bi && ((e.n1 === n && e.n2 === m) || (e.n2 === n && e.n1 === m)));
           if (i < 0) return;
           if (!endsAt.has(n)) endsAt.set(n, []);
-          endsAt.get(n).push({ i, k: elems[i].n1 === n ? 0 : 1, bi, dir: norm(sub(nodes[m], nodes[n])) });
+          // (its direction over 50 mm or more: a node a mm or 2 away would skew it)
+          const order = n === ns[0] ? ns : ns.slice().reverse();
+          const far = order.find((q) => dist(nodes[q], nodes[n]) >= 50) || order[order.length - 1];
+          endsAt.get(n).push({ i, k: elems[i].n1 === n ? 0 : 1, bi, dir: norm(sub(nodes[far], nodes[n])) });
         });
       });
       endsAt.forEach((list, n) => {
@@ -1341,7 +1345,14 @@
         (barsAt.get(n) || new Set()).forEach((bi) => {
           if (chord) return;
           const ns = bars[bi].nodes || [], j = ns.indexOf(n);
-          if (j > 0 && j < ns.length - 1) chord = norm(sub(nodes[ns[j + 1]], nodes[ns[j - 1]]));
+          if (j > 0 && j < ns.length - 1) {
+            // (over 50 mm or more each way: a node a mm or 2 from the joint
+            // would skew it -- one side's corner differing from its mirror image's)
+            let a = j - 1, c = j + 1;
+            while (a > 0 && dist(nodes[ns[a]], nodes[n]) < 50) a--;
+            while (c < ns.length - 1 && dist(nodes[ns[c]], nodes[n]) < 50) c++;
+            chord = norm(sub(nodes[ns[c]], nodes[ns[a]]));
+          }
         });
         // (2 ends in line are one tube drawn in 2 pieces only where nothing
         // runs on through there: a roof rail and a backstay meeting at the main
@@ -1578,10 +1589,22 @@
       kgScale = lo;
       reshape();
       // (a small, uneven load on every free node: near the critical point the answer is the buckled shape)
+      // (Each node's from where it was, measured from the side pushed: a test
+      // on the right gets the mirror image of the same test's on the left --
+      // from the solver's node order, the fold started differently on each side.)
       const P = new Float64Array(nd);
-      let seed = 12345;
-      const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff - 0.5; };
-      order.forEach((n) => { for (let k = 0; k < 3; k++) P[dofOf[n] + k] = rnd(); });
+      const ym = fixed.length ? fixed.reduce((t, n) => t + nodes0[n][1], 0) / fixed.length : 0;
+      const cy = contacts.length ? contacts.reduce((t, n) => t + nodes0[n][1], 0) / contacts.length - ym : 0;
+      const sg = cy < -1 ? -1 : 1;
+      const rnd = (a, b, c, k) => {
+        let h = (Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791) ^ Math.imul(k + 1, 2654435761)) >>> 0;
+        h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0; h = Math.imul(h ^ (h >>> 13), 3266489909) >>> 0; h = (h ^ (h >>> 16)) >>> 0;
+        return h / 4294967296 - 0.5;
+      };
+      order.forEach((n) => {
+        const p = nodes0[n], X = Math.round(p[0] / 5), Y = Math.round(sg * (p[1] - ym) / 5), Z = Math.round(p[2] / 5);
+        P[dofOf[n]] = rnd(X, Y, Z, 0); P[dofOf[n] + 1] = sg * rnd(X, Y, Z, 1); P[dofOf[n] + 2] = rnd(X, Y, Z, 2);
+      });
       const mode = solveNow(P, 0);
       kgScale = 0;
       folding = true;
@@ -1782,7 +1805,12 @@
           // (in the order they happen -- not the elements' order: a hinge
           // either side of a joint is a different fold, and which one forms
           // can't depend on which way the tube's elements were numbered)
-          found.filter(([amount]) => amount <= within).sort((x, y) => x[0] - y[0]).forEach(([, ev]) => {
+          // (Only hinges and yields go early with the cluster: a break or a
+          // buckle only once it's reached -- set off early, a weld nearly at
+          // its limit broke on one side of a symmetrical cage and not the
+          // other, the rest of the cage folding differently from there.)
+          const reached = folding && depth === 0 ? within : best + 1e-9 + 1e-6 * best;
+          found.filter(([amount, ev]) => amount <= (ev.type === "rupture" || ev.type === "buckle" ? reached : within)).sort((x, y) => x[0] - y[0]).forEach(([, ev]) => {
             if (ev.type === "target") { target = true; return; }
             const e = ev.e;
             if (e.removed) return;
@@ -1826,7 +1854,7 @@
           // A piece a break cut loose from the cage (a tube broken at both its
           // welds): nothing holds it, so it'd swing about at every step and take
           // the steps' movement -- dropped, left where it broke.
-          if (found.some(([amount, ev]) => amount <= within && ev.type === "rupture")) {
+          if (found.some(([amount, ev]) => ev.type === "rupture" && amount <= reached)) {
             const loose = looseElems();
             if (loose.length) {
               const looseNode = new Set();
