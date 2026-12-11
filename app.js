@@ -12619,6 +12619,49 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // it -- and for the kept cage -- while Part 9 is open; puts the model back otherwise.
   // On the model while Part 9 is open: its numbers on it (as the kept cage's
   // view has), and no Ghost bars / Occupants (nothing for them to do there).
+  // Each 3D view's numbers at the step it shows (cage_view.js onStressStep):
+  // the force, how far the plate has pushed in, and -- from the step it gives
+  // way -- the most it held. Also on the exported video.
+  const loadTestStepTexts = { main: null, compare: null }; // { text, gave } or null
+  function loadTestStepInfo(view, k, frames) {
+    if (k == null || !frames || !frames[k]) return null;
+    const f = frames[k];
+    const run = view === "main" ? loadTestRun : loadTestKeptRun;
+    const r = run && run.curves && run.curves.frames === frames ? run.result : null;
+    let text = loadTestDaN(Math.abs(f.R)) + " · " + f.s.toFixed(1) + " mm", gave = false;
+    if (r && !r.error && (r.toFailure ? !loadTestHeldToEnd(r) : r.collapsed)) {
+      // (from the step it held the most at: the solver's peak -- a last step
+      // that didn't converge can read a touch over it)
+      let kPeak = frames.findIndex((g) => Math.abs(g.R) >= r.peak * (1 - 1e-6));
+      if (kPeak < 0) kPeak = frames.length - 1;
+      if (k >= kPeak) { text += " · gave way at " + loadTestDaN(r.peak); gave = true; }
+    }
+    return { text, gave };
+  }
+  function syncLoadTestStep(view, k, frames) {
+    const info = loadTestStepInfo(view, k, frames);
+    loadTestStepTexts[view] = info;
+    let node;
+    if (view === "main") {
+      const badges = document.querySelector("#cageViewerContainer .cage-viewer-badges");
+      node = document.getElementById("cageViewerLoadTestStep");
+      if (!node && badges && info) {
+        node = document.createElement("div");
+        node.id = "cageViewerLoadTestStep";
+        badges.appendChild(node);
+      }
+      if (node && badges && !badges.classList.contains("load-test-on")) { node.hidden = true; return; }
+    } else {
+      if (!loadTestCompareEl) return;
+      node = loadTestCompareEl.querySelector(".load-test-step-badge");
+      if (!node && info) { node = el("div", { class: "load-test-step-badge" }); loadTestCompareEl.appendChild(node); }
+    }
+    if (!node) return;
+    node.className = (view === "main" ? "cage-viewer-load-info cage-viewer-load-step" : "load-test-step-badge") + (info && info.gave ? " over" : "");
+    node.textContent = info ? info.text : "";
+    node.hidden = !info;
+  }
+  if (window.CageView && window.CageView.onStressStep) window.CageView.onStressStep(syncLoadTestStep);
   function syncLoadTestViewer(on, text, over) {
     ["cageViewerGhostToggle", "cageViewerDriverToggle"].forEach((id) => {
       const b = document.getElementById(id);
@@ -12664,6 +12707,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       info.textContent = text || "";
     }
     info.hidden = !on || !info.textContent;
+    const step = document.getElementById("cageViewerLoadTestStep");
+    if (step) step.hidden = !on || !loadTestStepTexts.main;
   }
   function syncLoadTest() {
     // (The report drawing its own tests on the model: left alone meanwhile.)
@@ -12891,13 +12936,21 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         el("span", { class: "load-test-muted" }, [(loadTestKept.name ? loadTestKept.name + ", " : "") + "kept " + new Date(loadTestKept.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })]),
         el("button", { class: "btn small secondary", onclick: () => { loadTestKept = null; loadTestKeptRun = null; render(); } }, ["Clear"]),
       ]),
-      el("div", { id: "loadTestKeptInfo", class: "load-test-kept-info" }),
+      // (its text as it was till fillLoadTestResults sets it: the view below
+      // doesn't jump up and back on each redraw, e.g. at each test of a run)
+      el("div", { id: "loadTestKeptInfo", class: "load-test-kept-info" }, [loadTestKeptInfoText]),
       loadTestCompareEl,
       el("p", { id: "loadTestCompareCaption", class: "load-test-muted" }, [loadTestCompareCaption()]),
     ]);
   }
   // Under the kept cage's view: the test it shows -- its name, force (or pushed
   // to failure) and the car weight -- or the one pointed at in the library, or none.
+  let loadTestKeptInfoText = ""; // (as fillLoadTestResults last set it)
+  function setLoadTestKeptInfo(text) {
+    loadTestKeptInfoText = text;
+    const info = document.getElementById("loadTestKeptInfo");
+    if (info) info.textContent = text;
+  }
   function loadTestCompareCaption() {
     const lt = state.loadTest;
     if (!lt) return "";
@@ -13356,10 +13409,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const cv = CV.stressCanvases();
       ctx.fillStyle = "#14171c";
       ctx.fillRect(0, 0, out.width, out.height);
-      const views = [[cv.main, curName, curColor]].concat(comparing && cv.compare ? [[cv.compare, keptName, keptColor]] : []);
+      const views = [[cv.main, curName, curColor, "main"]].concat(comparing && cv.compare ? [[cv.compare, keptName, keptColor, "compare"]] : []);
       let x = 0;
       const cols = [];
-      views.forEach(([c, name, color]) => {
+      views.forEach(([c, name, color, view]) => {
         const w = Math.round((c.width / c.height) * H);
         cols.push({ x, w });
         if (c.width && c.height) ctx.drawImage(c, x, 0, w, H);
@@ -13373,6 +13426,17 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
           ctx.fillStyle = "#e7eaee";
           ctx.textBaseline = "middle";
           ctx.fillText(name, x + 26 * k, 30 * k);
+        }
+        // (the step's numbers on each view, as on screen: under its name)
+        const si = !endCard && loadTestStepTexts[view];
+        if (si) {
+          ctx.font = "600 " + Math.round(19 * k) + "px system-ui, sans-serif";
+          const y = (comparing ? 56 : 12) * k, tw = ctx.measureText(si.text).width;
+          ctx.fillStyle = "rgba(20,23,28,0.75)";
+          ctx.fillRect(x + 12 * k, y, tw + 20 * k, 32 * k);
+          ctx.fillStyle = si.gave ? "#ff8b83" : "#e7eaee";
+          ctx.textBaseline = "middle";
+          ctx.fillText(si.text, x + 22 * k, y + 16 * k);
         }
         x += w;
       });
@@ -14318,8 +14382,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       box.innerHTML = "";
       box.appendChild(el("p", { class: "load-test-muted" }, ["The car weight or the tubing tested with has changed since this test ran: run the tests again to see its results."]));
       syncLoadTestViewer(true, "Settings changed: run the tests again to see the results.");
-      const info = document.getElementById("loadTestKeptInfo");
-      if (info) info.textContent = "";
+      setLoadTestKeptInfo("");
       // (the tubing legend still there: more of it can be changed before running them again)
       const tub = document.getElementById("loadTestTubing");
       if (tub) { tub.innerHTML = ""; if (loadTestRun && loadTestRun.cage) tub.appendChild(loadTestTubingLegend()); }
@@ -14332,8 +14395,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const text = loadTestAllBusy ? "Computing…" : loadTestAllUsable() && !loadTestNotResults() ? "Click a test in the list to see it here." : "";
       // (selecting them: the one pointed at keeps its words on the model)
       if (!(loadTestHover && loadTestLibraryShown())) syncLoadTestViewer(true, text);
-      const info = document.getElementById("loadTestKeptInfo");
-      if (info) info.textContent = text;
+      setLoadTestKeptInfo(text);
       return;
     }
     const lt = state.loadTest;
@@ -14350,11 +14412,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     box.innerHTML = "";
     kids.forEach((k) => k && box.appendChild(k));
     syncLoadTestViewer(true, loadTestBusy || !r ? "Computing…" : r.error ? r.error : loadTestSummary(r), r && !r.error && !r.toFailure && (r.collapsed || r.deflection > r.limit));
-    const info = document.getElementById("loadTestKeptInfo");
-    if (info) {
-      // (Its name is in the box's header: "Comparing with <name>".)
-      info.textContent = !kr ? "Computing…" : kr.error ? kr.error : loadTestSummary(kr);
-    }
+    // (Its name is in the box's header: "Comparing with <name>".)
+    setLoadTestKeptInfo(!kr ? "Computing…" : kr.error ? kr.error : loadTestSummary(kr));
     fillLoadTestNotes(run);
     const tub = document.getElementById("loadTestTubing");
     if (tub) { tub.innerHTML = ""; if (run && run.cage) tub.appendChild(loadTestTubingLegend()); }

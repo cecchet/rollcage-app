@@ -4235,18 +4235,24 @@
           colorize(frames[k]);
           place(scale, frames[k]);
           if (spec.main) stressAnim.notify(k, frames);
+          if (stressStepHook) stressStepHook(spec.main ? "main" : "compare", k, frames);
         };
         update();
       } else {
         // (no recorded steps -- a test being set up: still in its tubing colors)
         colorize(null);
         place(scale);
+        if (stressStepHook) stressStepHook(spec.main ? "main" : "compare", null, null);
       }
       return { group, update, pick };
   }
   // The load test's animation, shared by both views: how far along the
   // recorded steps (t, 0 to 1), playing or not, how fast. Plays through in
   // about 4 s at speed 1, holds the end a moment, then starts over.
+  // app.js told of the step each view shows (view "main" or "compare", the
+  // step k of frames), to write its numbers on it -- k null: none shown.
+  let stressStepHook = null;
+  function onStressStep(cb) { stressStepHook = cb; }
   const stressAnim = {
     t: 1, playing: true, speed: 1, last: 0, held: 0, n: 0, listeners: [],
     tick(now) {
@@ -4312,7 +4318,7 @@
         stressUpdate = null;
         stressPick = null;
       }
-      if (!spec) return; // (app.js redraws the model with applyState)
+      if (!spec) { if (stressStepHook) stressStepHook("main", null, null); return; } // (app.js redraws the model with applyState)
       Object.keys(meshes).forEach((f) => { meshes[f].visible = false; });
       const built = buildStress(Object.assign({}, spec, { main: true }));
       stressGroup = built.group;
@@ -4402,7 +4408,7 @@
         if (compare.renderer.domElement.parentNode) compare.renderer.domElement.parentNode.removeChild(compare.renderer.domElement);
         compare = null;
       }
-      if (!spec || !container) return;
+      if (!spec || !container) { if (stressStepHook) stressStepHook("compare", null, null); return; }
       if (!compare) {
         const sc = new THREE.Scene();
         sc.background = scene.background.clone();
@@ -4462,7 +4468,7 @@
     if (compare.update) compare.update(now);
     compare.renderer.render(compare.scene, compare.camera);
   }
-  window.CageView = { getAngle, setGussets, setHoles, setVisible, resize, init, applyState, refreshHover, setMeshTransforms, resetView, setOrbit, onReady, onPartClick, onPartDoubleClick, onPartHover, onSurfaceClick, setDriverMirrored, getMeshAxisBounds, getAllFiles, setGaps, focusShots, setDoorBends, setMainHoopLean, setBackstayAngle, setFrontRollbarAngle, setJunctionOffsets, getModeledBackstayAngle, setBackground, resetBackground, snapshot, viewImage, viewCanvas, compareCanvas, printParts, stressGeometry, showStress, showCompare, stressControl, stressSnapshot, stressCanvases, stressState, stressRecordSize };
+  window.CageView = { getAngle, setGussets, setHoles, setVisible, resize, init, applyState, refreshHover, setMeshTransforms, resetView, setOrbit, onReady, onPartClick, onPartDoubleClick, onPartHover, onSurfaceClick, setDriverMirrored, getMeshAxisBounds, getAllFiles, setGaps, focusShots, setDoorBends, setMainHoopLean, setBackstayAngle, setFrontRollbarAngle, setJunctionOffsets, getModeledBackstayAngle, setBackground, resetBackground, snapshot, viewImage, viewCanvas, compareCanvas, printParts, stressGeometry, showStress, showCompare, stressControl, stressSnapshot, stressCanvases, stressState, stressRecordSize, onStressStep };
 
   function boot() {
     const container = document.getElementById("cageViewerContainer");

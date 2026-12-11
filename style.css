@@ -207,6 +207,10 @@ body.wide-layout.load-test-comparing .cage-viewer-container { height: max(200px,
 .load-test-library-pick { margin-left: 6px; }
 .load-test-compare-view { position: relative; height: 340px; border-radius: var(--radius); overflow: hidden; background: #1b1e22; }
 .load-test-compare-view canvas { display: block; }
+/* Part 9: the step's numbers on the kept cage's view (app.js syncLoadTestStep). */
+.load-test-step-badge { position: absolute; top: 8px; left: 8px; z-index: 2; pointer-events: none; background: rgba(20, 22, 26, 0.85); color: #e7eaee; border-radius: 8px; padding: 4px 10px; font-size: 0.85rem; }
+.load-test-step-badge.over, .cage-viewer-load-step.over { color: #ff8b83; }
+.load-test-step-badge[hidden] { display: none; }
 .load-test-busy { color: var(--muted); font-style: italic; }
 .load-test-error { color: var(--fail); }
 .load-test-big { margin-top: 6px; }
