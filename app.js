@@ -11943,7 +11943,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // ---- Simulations: named sets of the library's tests, run together ----
   // (LOAD_TEST_SIMS_KEY: { active: id, list: [{ id, name, tests: [test ids] }] }) --
   // the first time, made from the tests selected before (LOAD_TEST_SELECTION_KEY),
-  // with the FIA's own tests and the WRC27 crash scenarios as 2 more.
+  // with the FIA's own tests and the WRC27 crash scenarios as 2 more -- and
+  // "All tests" ({ all: true }: every test in the library as it is when it
+  // runs, the user's own included), added once to a list made before it (allAdded).
   const LOAD_TEST_SIMS_KEY = "rollcage-app-load-test-simulations";
   const loadTestNewId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   function loadTestSeedSims() {
@@ -11952,13 +11954,18 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const was = (id) => { const v = old[id]; return v === undefined ? !loadTestOffByDefault(id) : v !== false; };
     const fia = (t) => !t.custom && !!((window.CageStress && window.CageStress.TESTS[t.spec.kind]) || {}).fia;
     const mine = { id: loadTestNewId("sim_"), name: "My simulation", tests: all.filter((t) => was(t.id)).map((t) => t.id) };
-    return { active: mine.id, list: [mine,
+    return { active: mine.id, allAdded: true, list: [loadTestAllSim(), mine,
       { id: loadTestNewId("sim_"), name: "FIA tests", tests: all.filter(fia).map((t) => t.id) },
       { id: loadTestNewId("sim_"), name: "WRC27 crash scenarios", tests: all.filter((t) => /^wrc_/.test(t.spec.kind)).map((t) => t.id) }] };
   }
+  function loadTestAllSim(taken) { return { id: loadTestNewId("sim_"), name: loadTestFreeName("All tests", taken || []), all: true }; }
+  // A simulation's tests: "All tests"' every test in the library now.
+  function loadTestSimTests(sim) { return !sim ? [] : sim.all ? loadTestLibraryTests(null).map((t) => t.id) : sim.tests || []; }
   function loadTestSims() {
     let d = loadTestStored(LOAD_TEST_SIMS_KEY, null);
     if (!d || !Array.isArray(d.list) || !d.list.length) { d = loadTestSeedSims(); loadTestStore(LOAD_TEST_SIMS_KEY, d); }
+    // (a list made before "All tests": it's added, once -- deleted, it stays deleted)
+    if (!d.allAdded) { d.list.unshift(loadTestAllSim(d.list.map((x) => x.name))); d.allAdded = true; loadTestStore(LOAD_TEST_SIMS_KEY, d); }
     if (!d.list.some((x) => x.id === d.active)) d.active = d.list[0].id;
     return d;
   }
@@ -11972,12 +11979,14 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     return name + " (" + n + ")";
   }
   // The active simulation's tests: the ones run, and in the report.
-  function loadTestIsSelected(id) { return (loadTestActiveSim().tests || []).includes(id); }
+  function loadTestIsSelected(id) { return loadTestSimTests(loadTestActiveSim()).includes(id); }
   function loadTestSetSelected(ids, on) {
     const d = loadTestSims(), sim = d.list.find((x) => x.id === d.active);
-    const set = new Set(sim.tests || []);
+    // ("All tests" with tests unticked: a set of its own from then on, as listed now)
+    const set = new Set(loadTestSimTests(sim)), wasAll = !!sim.all;
     ids.forEach((id) => (on ? set.add(id) : set.delete(id)));
-    sim.tests = [...set];
+    if (wasAll && loadTestLibraryTests(null).every((t) => set.has(t.id))) { delete sim.tests; }
+    else { sim.tests = [...set]; delete sim.all; }
     loadTestSaveSims(d);
   }
   // ---- The test library's own sections, for the user's tests ----
@@ -12141,8 +12150,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // ones among them in full -- imported elsewhere, they come with it.
   const LOAD_TEST_SIM_FORMAT = "rollcage-app-load-test-simulation";
   function loadTestExportSim(sim) {
-    const customs = loadTestCustomTests().filter((t) => (sim.tests || []).includes("custom:" + t.id));
-    loadTestDownloadJson({ format: LOAD_TEST_SIM_FORMAT, version: 1, name: sim.name, tests: sim.tests || [],
+    const customs = loadTestCustomTests().filter((t) => loadTestSimTests(sim).includes("custom:" + t.id));
+    loadTestDownloadJson({ format: LOAD_TEST_SIM_FORMAT, version: 1, name: sim.name, tests: loadTestSimTests(sim),
       customTests: customs.map((t) => ({ id: t.id, name: t.name, section: t.section || LOAD_TEST_DEFAULT_SECTION, custom: t.custom })) }, sim.name + " (simulation)");
   }
   function loadTestImportSim(file) {
@@ -13620,10 +13629,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       el("div", { class: "load-test-sim-head" }, [
         el("span", { class: "load-test-row-label" }, ["Simulation"]),
         el("select", { "aria-label": "Simulation", onchange: (e) => { d.active = e.target.value; state.loadTestSimEdit = false; save(); } },
-          d.list.map((x) => el("option", { value: x.id, selected: x.id === d.active }, [x.name + " (" + (x.tests || []).length + ")"]))),
+          d.list.map((x) => el("option", { value: x.id, selected: x.id === d.active }, [x.name + " (" + loadTestSimTests(x).length + ")"]))),
         el("button", { class: "btn small secondary", title: "A new simulation, its tests to pick", onclick: () => { const name = ask("Name of the new simulation:", ""); if (!name) return; const x = { id: loadTestNewId("sim_"), name: loadTestFreeName(name, d.list.map((y) => y.name)), tests: [] }; d.list.push(x); d.active = x.id; state.loadTestSimEdit = true; save(); } }, ["New…"]),
         el("button", { class: "btn small secondary", onclick: () => { const name = ask("New name for this simulation:", sim.name); if (name && name !== sim.name) { sim.name = loadTestFreeName(name, d.list.filter((y) => y !== sim).map((y) => y.name)); save(); } } }, ["Rename…"]),
-        el("button", { class: "btn small secondary", title: "A copy of it, to change", onclick: () => { const x = { id: loadTestNewId("sim_"), name: loadTestFreeName(sim.name + " (copy)", d.list.map((y) => y.name)), tests: (sim.tests || []).slice() }; d.list.push(x); d.active = x.id; save(); } }, ["Duplicate"]),
+        el("button", { class: "btn small secondary", title: "A copy of it, to change", onclick: () => { const x = { id: loadTestNewId("sim_"), name: loadTestFreeName(sim.name + " (copy)", d.list.map((y) => y.name)), tests: loadTestSimTests(sim).slice() }; d.list.push(x); d.active = x.id; save(); } }, ["Duplicate"]),
         el("button", { class: "btn small secondary", title: "Save it to a file -- with its own tests -- to share it", onclick: () => loadTestExportSim(sim) }, ["Export"]),
         el("button", { class: "btn small secondary", title: "Add a simulation from a file someone exported", onclick: () => importIn.click() }, ["Import…"]),
         d.list.length > 1 ? el("button", { class: "btn small secondary", onclick: () => { if (!window.confirm("Delete the simulation \"" + sim.name + "\"? Its tests stay in the test library.")) return; d.list = d.list.filter((y) => y !== sim); d.active = d.list[0].id; save(); } }, ["Delete"]) : null,
