@@ -44,10 +44,10 @@
     // its own gives its address; null keeps the rollcage manual, which an app
     // with logbook features doesn't show.
     manualUrl: null,
-    // The load test simulations (the last part): null = in review, shown only
-    // in a browser given the review link (?beta=part9 -- see LOAD_TEST_BETA);
-    // true = for everyone; false = never.
-    loadTestPart: null,
+    // The load test simulations (the last part): true = for everyone; null =
+    // in review, shown only in a browser given the review link (?beta=part9
+    // -- see LOAD_TEST_BETA); false = never.
+    loadTestPart: true,
   }, window.APP_CONFIG || {});
   const NOUN = CFG.noun;
   const NOUN_CAP = NOUN.charAt(0).toUpperCase() + NOUN.slice(1);
@@ -3117,11 +3117,11 @@
 
   // "What's new": shown once to someone coming back after an update (a
   // first visit gets the app tour instead, and this is marked seen then).
-  // A new id shows it again; WHATS_NEW.render says what changed. Now: the
-  // past month's features in a short video (renderWhatsNewVideo). Part 9's
-  // own (renderWhatsNewLoadTest, id "2026-11-load-test-simulations") waits
-  // for its release.
-  const WHATS_NEW = { id: "2026-12-new-features-video", video: "kZicteB9qNM", render: (holder) => renderWhatsNewVideo(holder) };
+  // A new id shows it again; WHATS_NEW.render says what changed. Now: Part
+  // 9, the load test simulations, out of review for everyone -- with its
+  // video (renderWhatsNewLoadTest). (Before: the past month's features in a
+  // video, renderWhatsNewVideo -- "2026-12-new-features-video", kZicteB9qNM.)
+  const WHATS_NEW = { id: "2026-12-load-test-simulations", video: "n4uRzY8wpxw", render: (holder) => (LOAD_TEST_ON ? renderWhatsNewLoadTest(holder) : renderWhatsNewVideo(holder)) };
   function closeWhatsNew() { state.whatsNewOpen = false; render(); }
   function renderWhatsNew(holder) {
     if (!state.whatsNewOpen || state.tour) return;
@@ -3156,18 +3156,25 @@
     } }, ["Try it in " + partName(LOAD_TEST_PHASE)]);
     const manual = document.getElementById("userManualLink");
     const manualUrl = manual && manual.getAttribute("href");
-    const dialog = el("div", { class: "load-dialog confirm-dialog whats-new-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "whatsNewTitle" }, [
+    const dialog = el("div", { class: "load-dialog confirm-dialog whats-new-dialog whats-new-video", role: "dialog", "aria-modal": "true", "aria-labelledby": "whatsNewTitle" }, [
       el("div", { class: "whats-new-tag" }, ["What's new"]),
       el("h2", { id: "whatsNewTitle" }, ["Load test simulations"]),
       el("p", {}, ["The new " + partName(LOAD_TEST_PHASE) + " pushes on your cage as the 3D model draws it, like the FIA's load tests, and shows how far it gives way, where it bends and whether it breaks."]),
-      el("ul", { class: "whats-new-list" }, [
-        el("li", {}, [el("strong", {}, ["Test library"]), ": every test, by section -- add your own in sections of your own, and share them as files. ", el("strong", {}, ["Simulations"]), ": sets of tests, run with ▶. ", el("strong", {}, ["Results"]), ": each test replayed step by step, and the PDF report."]),
-        el("li", {}, [el("strong", {}, ["Compare two cages"]), ": keep the current cage, change it or pick one from the library, and see both under the same load, with a summary of why they differ."]),
-        el("li", {}, [el("strong", {}, ["Run all simulations"]), ": every test at once, pass or fail, and a ", el("strong", {}, ["test report (PDF)"]), " (also in the library: Simulation test PDF report)."]),
+      el("div", { class: "whats-new-video-frame" }, [
+        el("iframe", {
+          src: "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(WHATS_NEW.video) + "?rel=0",
+          title: "Load test simulations in the Rollcage assessment tool", allow: "encrypted-media; picture-in-picture; fullscreen", allowfullscreen: "",
+          referrerpolicy: "strict-origin-when-cross-origin",
+        }),
       ]),
-      el("p", { class: "whats-new-note" }, ["Also new: the SCCNH Climb to the Clouds rules in " + partName(LOGBOOK_PHASE) + ", and their cages in the library."]),
+      el("ul", { class: "whats-new-list" }, [
+        el("li", {}, [el("strong", {}, ["The tests"]), ": the FIA's and more -- main and front hoops, A-pillars, roof, side impact, dash bar, feet, WRC27 crash tests -- at the reference force or pushed to failure, replayed step by step with the force and the deflection."]),
+        el("li", {}, [el("strong", {}, ["Compare two cages"]), ": keep the current cage, change it or pick one from the library, and watch both at the same force, step by step -- the one that gives way first framed in red."]),
+        el("li", {}, [el("strong", {}, ["Your own tests"]), ": any tube, plate, angle, force and deflection limit, in a test library of your own; ", el("strong", {}, ["simulations"]), " to run sets of tests, a ", el("strong", {}, ["PDF test report"]), " and a video of any test."]),
+      ]),
       el("div", { class: "toolbar confirm-dialog-actions" }, [
         tryBtn,
+        el("a", { class: "btn small secondary", href: "https://youtu.be/" + encodeURIComponent(WHATS_NEW.video), target: "_blank", rel: "noopener" }, ["Open on YouTube"]),
         manualUrl ? el("a", { class: "btn small secondary", href: manualUrl + "#part-9-load-test-simulations", target: "_blank", rel: "noopener" }, ["Read about it"]) : null,
         el("button", { class: "btn small secondary", onclick: closeWhatsNew }, ["Close"]),
       ]),
