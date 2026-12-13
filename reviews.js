@@ -266,7 +266,10 @@
         h("span", {}, [h("strong", {}, [x.business || x.name]), " · " + (k === "fab" ? "fabricator" : x.role === "technical_director" ? "technical director" : "scrutineer"),
           (x.certifications || []).length ? " · certified" : "",
           h("br"), h("small", {}, [[place(x), k === "fab" ? builtFor(x) : scope(x)].filter(Boolean).join(" · ")])]),
-      ]))) : desc(all.length ? "Nobody matches." : f.kind === "logbook" ? "No scrutineer who issues logbooks is listed yet." : "Nobody is listed yet."),
+      ]))) : all.length ? desc("Nobody matches.")
+        : desc(f.kind === "logbook" ? "No scrutineer who issues logbooks is listed in the directory yet." : "Nobody is listed in the directory yet.",
+          " Fabricators and scrutineers list themselves in ", h("a", { href: SITE + "/?directory", target: "_blank", rel: "noopener" }, ["the directory on the Scrutineering site"]),
+          ": ask yours to, then come back here to send it."),
       field("Message (optional)", h("textarea", { rows: 3, oninput: (e) => { f.message = e.target.value; } }, [f.message])),
       f.kind === "logbook" ? h("label", { class: "reviews-check" }, [h("input", { type: "checkbox", checked: f.keepHistory, onchange: (e) => { f.keepHistory = e.target.checked; } }),
         " Keep the design's history (its versions and reviews) with the logbook"]) : null,
