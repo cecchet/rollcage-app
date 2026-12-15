@@ -353,7 +353,7 @@
         // roof rails bent in one -- welded to the main rollbar at the rear,
         // with the 2 front pillars welded under its front corners. Banned:
         // modeled so such cages can be assessed (a large negative score).
-        { id: "halo", row: "other", label: "Halo cage", detail: "Main rollbar + a halo (a U over the roof: the windshield transverse bar and the 2 roof rails, welded to the main rollbar at the rear) on 2 front pillars welded under its front corners + 2 backstays + 6 mounting feet. A banned design.", diagram: "halo", note: "Halo cages are banned: the front pillars are only welded under the halo's corners, so the front of the cage has no continuous hoop.", outcome: "fail" },
+        { id: "halo", row: "other", label: "Halo cage", detail: "Main rollbar + a halo (one tube bent in a U over the roof: the 2 roof rails, welded to the main rollbar at the rear, and a 90° bend at each front corner into the windshield bar) on 2 front pillars welded onto its sides behind the bends + 2 backstays + 6 mounting feet. A banned design.", diagram: "halo", note: "Halo cages are banned: the front pillars are only welded onto the halo's sides, so the front of the cage has no continuous hoop.", outcome: "fail" },
         { id: "none", row: "other", label: "Custom design", outcome: "fail" },
       ],
       tubing: null,

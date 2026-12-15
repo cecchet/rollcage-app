@@ -692,14 +692,20 @@
       update253_33();
     }
 
-    // A halo cage's parts, cut from the front laterals across their roof
-    // run, where the windshield transverse bar meets them (its middle along
-    // the car, HALO_CUT_X): the halo's sides -- each lateral's roof run, from
-    // there back to the main rollbar, a U with the transverse bar -- and the
-    // front pillars welded under its front corners (the leg, its bend and the
-    // stub up to the corner). Each triangle clipped at the plane, so the cut
-    // is clean; app.js shows them only for a halo cage, in place of the laterals.
+    // A halo cage's parts, from the front laterals: the halo -- one U over
+    // the roof, from the main rollbar along each lateral's roof run, a 90 deg
+    // bend at each front corner (HALO_BEND_R) and across the windshield, its
+    // middle where the windshield transverse bar's is (HALO_CUT_X) -- drawn
+    // in 2 halves meeting in line at the car's middle ("Halo left/right");
+    // and the front pillars ("Halo pillar ..."): each lateral's foot, upright
+    // and lower bend, then straight up to the halo's side, welded onto it
+    // just behind its bend (HALO_PILLAR_GAP) -- the bends on the outside of
+    // the pillars, unlike a 253-3's laterals running on into the roof. Each
+    // lateral clipped at a plane across it, so the cuts are clean; app.js
+    // shows them only for a halo cage, in place of the laterals and the
+    // transverse bar. (cm, as the meshes)
     let HALO_CUT_X = 144;
+    const HALO_BEND_R = 12, HALO_PILLAR_GAP = 8, HALO_PILLAR_CUT_X = 97;
     function createHaloParts() {
       const tm = meshes["Transverse member.stl"];
       if (tm) {
@@ -708,38 +714,130 @@
         for (let i = 0; i < tp.length; i += 3) { lo = Math.min(lo, tp[i] + tm.position.x); hi = Math.max(hi, tp[i] + tm.position.x); }
         if (isFinite(lo)) HALO_CUT_X = (lo + hi) / 2;
       }
-      [["left", "Front left lateral.stl"], ["right", "Front right lateral.stl"]].forEach(([side, file]) => {
-        const src = meshes[file];
-        if (!src) return;
-        const pos = src.userData.rawPositions, x0 = src.position.x, XC = HALO_CUT_X - x0;
-        const up = [], down = [];
-        // (keepRear: the halo's side, behind the cut; else the pillar, ahead of it)
-        const clip = (tri, keepRear, out) => {
-          const poly = [];
-          const inside = (v) => (keepRear ? v[0] >= XC : v[0] <= XC);
-          for (let i = 0; i < 3; i++) {
-            const a = tri[i], b = tri[(i + 1) % 3];
-            const ia = inside(a), ib = inside(b);
-            if (ia) poly.push(a);
-            if (ia !== ib) { const k = (XC - a[0]) / (b[0] - a[0]); poly.push([XC, a[1] + k * (b[1] - a[1]), a[2] + k * (b[2] - a[2])]); }
-          }
-          for (let i = 1; i + 1 < poly.length; i++) out.push(...poly[0], ...poly[i], ...poly[i + 1]);
-        };
-        for (let i = 0; i < pos.length; i += 9) {
-          const tri = [[pos[i], pos[i + 1], pos[i + 2]], [pos[i + 3], pos[i + 4], pos[i + 5]], [pos[i + 6], pos[i + 7], pos[i + 8]]];
-          clip(tri, true, up);
-          clip(tri, false, down);
+      const src = { left: meshes["Front left lateral.stl"], right: meshes["Front right lateral.stl"] };
+      if (!src.left || !src.right) return;
+      // A lateral's cross-section at X (world): its centre and radius, from
+      // where its triangles' edges cross the plane (its long straight runs
+      // have vertices only at their ends). (low: z at most this -- where the
+      // plane cuts the tube twice, the lower one)
+      const section = (m, X, zmax = Infinity) => {
+        const pos = m.userData.rawPositions, o = m.position, XC = X - o.x, pts = [];
+        for (let i = 0; i < pos.length; i += 9) for (let k = 0; k < 3; k++) {
+          const a = i + 3 * k, b = i + 3 * ((k + 1) % 3);
+          if ((pos[a] - XC) * (pos[b] - XC) >= 0 || pos[a] === pos[b]) continue;
+          const f = (XC - pos[a]) / (pos[b] - pos[a]);
+          const p = new THREE.Vector3(X, pos[a + 1] + f * (pos[b + 1] - pos[a + 1]) + o.y, pos[a + 2] + f * (pos[b + 2] - pos[a + 2]) + o.z);
+          if (p.z <= zmax) pts.push(p);
         }
-        [["Halo " + side + ".stl", up], ["Halo pillar " + side + ".stl", down]].forEach(([name, arr]) => {
+        if (pts.length < 6) return null;
+        const c = pts.reduce((t, p) => t.add(p), new THREE.Vector3()).multiplyScalar(1 / pts.length);
+        return { c, r: pts.reduce((t, p) => t + p.distanceTo(c), 0) / pts.length };
+      };
+      const XF = HALO_CUT_X, XS = XF + HALO_BEND_R, XJ = XS + HALO_PILLAR_GAP;
+      const S = { left: section(src.left, XS), right: section(src.right, XS) };
+      if (!S.left || !S.right) return;
+      const r = Math.min(S.left.r, S.right.r), ym = (S.left.c.y + S.right.c.y) / 2;
+      ["left", "right"].forEach((side) => {
+        const m = src[side], pos = m.userData.rawPositions, o = m.position;
+        const sg = S[side].c.y < ym ? 1 : -1; // (inward, across the car)
+        // (keepRear: behind the plane at X; else ahead of it)
+        const clipAt = (X, keepRear) => {
+          const out = [], XC = X - o.x;
+          const inside = (v) => (keepRear ? v[0] >= XC : v[0] <= XC);
+          for (let i = 0; i < pos.length; i += 9) {
+            const tri = [[pos[i], pos[i + 1], pos[i + 2]], [pos[i + 3], pos[i + 4], pos[i + 5]], [pos[i + 6], pos[i + 7], pos[i + 8]]];
+            const poly = [];
+            for (let k = 0; k < 3; k++) {
+              const a = tri[k], b = tri[(k + 1) % 3];
+              const ia = inside(a), ib = inside(b);
+              if (ia) poly.push(a);
+              if (ia !== ib) { const f = (XC - a[0]) / (b[0] - a[0]); poly.push([XC, a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2])]); }
+            }
+            for (let k = 1; k + 1 < poly.length; k++) out.push(...poly[0], ...poly[k], ...poly[k + 1]);
+          }
+          return out;
+        };
+        const local = (pts) => pts.map((p) => p.clone().sub(o));
+        // (Its triangles facing out or in, as the lateral's -- a mirrored
+        // STL's face the other way: Part 9 finds a tube's axis by moving its
+        // surface in by its radius, one way for the whole mesh.)
+        const facing = (arr, axisAt) => {
+          let t = 0;
+          for (let i = 0; i + 8 < arr.length; i += 9 * 37) {
+            const a = new THREE.Vector3(arr[i], arr[i + 1], arr[i + 2]), b = new THREE.Vector3(arr[i + 3], arr[i + 4], arr[i + 5]), c = new THREE.Vector3(arr[i + 6], arr[i + 7], arr[i + 8]);
+            const n = b.clone().sub(a).cross(c.clone().sub(a)), g = a.clone().add(b).add(c).multiplyScalar(1 / 3);
+            const ax = axisAt(g);
+            if (ax) t += Math.sign(n.dot(g.clone().sub(ax)));
+          }
+          return t >= 0 ? 1 : -1;
+        };
+        // (the lateral's roof run, behind XS: its axis at a point is its section there)
+        const roofAxis = (g) => { const sc = section(m, g.x + o.x); return sc ? sc.c.clone().sub(o) : null; };
+        const want = facing(Array.from(clipAt(XS + 10, true)).slice(0, 9 * 37 * 40), roofAxis);
+        const matched = (arr, axisAt) => {
+          if (facing(arr, axisAt) === want) return arr;
+          const out = arr.slice();
+          for (let i = 0; i + 8 < out.length; i += 9) for (let k = 0; k < 3; k++) { const t = out[i + 3 + k]; out[i + 3 + k] = out[i + 6 + k]; out[i + 6 + k] = t; }
+          return out;
+        };
+        // (a swept path's axis near a point: its nearest path point)
+        const nearestOn = (pts) => (g) => pts.reduce((b, p) => (p.distanceTo(g) < b.distanceTo(g) ? p : b), pts[0]);
+        // The halo's half: its side (the lateral's roof run behind XS), the
+        // bend, and on across the windshield to the car's middle.
+        const s0 = S[side].c, cc = new THREE.Vector3(XS, s0.y + sg * HALO_BEND_R, s0.z);
+        const path = [];
+        for (let k = 0; k <= 12; k++) {
+          const t = (k / 12) * Math.PI / 2;
+          path.push(new THREE.Vector3(cc.x - HALO_BEND_R * Math.sin(t), cc.y - sg * HALO_BEND_R * Math.cos(t), s0.z));
+        }
+        const c1 = path[path.length - 1], mid = new THREE.Vector3(c1.x, ym, s0.z);
+        const uPath = local(path.concat(straightPoints(c1, mid, 3).slice(1)));
+        const halo = clipAt(XS, true).concat(matched(Array.from(sweepPositions(uPath, r, false, true)), nearestOn(uPath)));
+        // The pillar: the lateral ahead of HALO_PILLAR_CUT_X (its foot, upright
+        // and lower bend), then straight up to the halo's side at XJ.
+        const e = section(m, HALO_PILLAR_CUT_X), j = section(m, XJ);
+        const legPath = e && j ? local(straightPoints(e.c, j.c, 3)) : null;
+        const pillar = clipAt(HALO_PILLAR_CUT_X, false).concat(legPath ? matched(Array.from(sweepPositions(legPath, r, false, true)), nearestOn(legPath)) : []);
+        [["Halo " + side + ".stl", halo], ["Halo pillar " + side + ".stl", pillar]].forEach(([name, arr]) => {
           const positions = new Float32Array(arr);
           const geometry = new THREE.BufferGeometry();
           geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
           geometry.computeVertexNormals();
-          addProceduralPart(name, geometry, src.position);
+          addProceduralPart(name, geometry, o);
           meshes[name].userData.rawPositions = positions;
           meshes[name].userData.geometryVariant = null;
         });
       });
+    }
+    // Points from a to b, every `step` (cm) or less, both ends included.
+    function straightPoints(a, b, step) {
+      const n = Math.max(1, Math.ceil(a.distanceTo(b) / step));
+      return Array.from({ length: n + 1 }, (_, k) => a.clone().lerp(b, k / n));
+    }
+    // A round tube r around a path of points (its rings square to the path,
+    // turning with it), closed at its start and end as asked.
+    function sweepPositions(pts, r, capStart, capEnd) {
+      const SEG = 24, n = pts.length;
+      const tang = pts.map((p, i) => pts[Math.min(n - 1, i + 1)].clone().sub(pts[Math.max(0, i - 1)]).normalize());
+      let n1 = new THREE.Vector3().crossVectors(tang[0], Math.abs(tang[0].z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0)).normalize();
+      const rings = pts.map((p, i) => {
+        if (i > 0) n1 = n1.clone().sub(tang[i].clone().multiplyScalar(n1.dot(tang[i]))).normalize();
+        const n2 = new THREE.Vector3().crossVectors(tang[i], n1);
+        return Array.from({ length: SEG }, (_, k) => { const a = (2 * Math.PI * k) / SEG; return p.clone().addScaledVector(n1, r * Math.cos(a)).addScaledVector(n2, r * Math.sin(a)); });
+      });
+      const out = [];
+      const push = (...ps) => ps.forEach((q) => out.push(q.x, q.y, q.z));
+      for (let i = 0; i + 1 < n; i++) for (let k = 0; k < SEG; k++) {
+        const l = (k + 1) % SEG;
+        push(rings[i][k], rings[i + 1][k], rings[i][l]);
+        push(rings[i][l], rings[i + 1][k], rings[i + 1][l]);
+      }
+      for (let k = 0; k < SEG; k++) {
+        const l = (k + 1) % SEG;
+        if (capStart) push(pts[0], rings[0][l], rings[0][k]);
+        if (capEnd) push(pts[n - 1], rings[n - 1][k], rings[n - 1][l]);
+      }
+      return new Float32Array(out);
     }
 
     // Ghost-colors a freshly built geometry (ghost is the correct default

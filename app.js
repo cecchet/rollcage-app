@@ -8265,10 +8265,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       if (["253-1", "253-2", "253-3"].includes(structureAnswer.value)) {
         addRow("main_structure_layout", structureElm.name, "green", elementSummary(structureElm, structureAnswer), 20);
       }
-      // A halo cage: banned -- its front pillars only welded under the halo's
-      // corners, no continuous front hoop to hold the roof up in a rollover.
+      // A halo cage: banned -- its front pillars only welded onto the halo's
+      // sides, no continuous front hoop to hold the roof up in a rollover.
       if (structureAnswer.value === "halo") {
-        addRow("main_structure_layout", structureElm.name, "red", "Halo cage -- banned: the front pillars are only welded under the halo's corners, with no continuous front hoop -- violation", -200, { elementId: "main_structure_layout" }, { violation: true });
+        addRow("main_structure_layout", structureElm.name, "red", "Halo cage -- banned: the front pillars are only welded onto the halo's sides, with no continuous front hoop -- violation", -200, { elementId: "main_structure_layout" }, { violation: true });
       }
       // A roll bar / half rollcage, against FIA: what it doesn't have, scored
       // as a full cage missing it would be -- no front rollbar or laterals
@@ -9271,16 +9271,15 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       "Left backstay.stl": CAGE_COLOR.backstay,
       "Right backstay.stl": CAGE_COLOR.backstay,
     },
-    // A halo cage: the U over the roof -- the windshield transverse bar and
-    // the halo's 2 sides (cage_view.js's "Halo left/right.stl", each lateral
-    // cut just below its front bend: the bend is the halo's) -- in one color,
-    // the front pillars welded under it ("Halo pillar ...") in the laterals'.
-    // The laterals themselves hidden then (computeCageColors).
+    // A halo cage: the U over the roof -- one tube, a 90 deg bend at each
+    // front corner and across the windshield (cage_view.js's "Halo
+    // left/right.stl", its 2 halves) -- in one color, the front pillars
+    // welded onto its sides behind the bends ("Halo pillar ...") in the
+    // laterals'. The laterals and the transverse bar hidden then (computeCageColors).
     halo: {
       "Main rollbar.stl": CAGE_COLOR.main,
       "Halo left.stl": CAGE_COLOR.member, "Halo right.stl": CAGE_COLOR.member,
       "Halo pillar left.stl": CAGE_COLOR.side, "Halo pillar right.stl": CAGE_COLOR.side,
-      "Transverse member.stl": CAGE_COLOR.member,
       "Left backstay.stl": CAGE_COLOR.backstay,
       "Right backstay.stl": CAGE_COLOR.backstay,
     },
@@ -10601,7 +10600,8 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     });
     // A halo cage: its parts in place of the front laterals (they'd sit right
     // over each other); any other cage, the laterals.
-    (getAnswer("main_structure_layout").value === "halo" ? ["Front left lateral.stl", "Front right lateral.stl"] : HALO_FILES).forEach((f) => { colors[f] = "hidden"; });
+    // (the halo's U runs across the windshield itself: no transverse bar)
+    (getAnswer("main_structure_layout").value === "halo" ? ["Front left lateral.stl", "Front right lateral.stl", "Transverse member.stl"] : HALO_FILES).forEach((f) => { colors[f] = "hidden"; });
     // (the WRC27 cage's parts: only on it -- see below)
     [WRC27_HOOP_FILE].concat(WRC27_ROOF_FILES, WRC27_FOOT_FILES, WRC27_GUSSET_FILES, WRC27_FOOT_EXTRAS.map((x) => x[1])).forEach((f) => { colors[f] = "hidden"; });
 

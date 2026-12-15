@@ -2153,8 +2153,22 @@
     // front hoop's top corner along its tube until the leg goes upright
     // (or the walk ends). Its elements, top first.
     const aPillarElems = (sideLeft) => {
-      const c = frontCorner(sideLeft);
-      if (c == null) return [];
+      const c0 = frontCorner(sideLeft);
+      if (c0 == null) return [];
+      const runLength = (run) => run.reduce((t, e) => t + dist(nodes[e.n1], nodes[e.n2]), 0);
+      let run = aPillarFrom(c0);
+      // (A halo's top corner is its bend, ahead of the pillar: the pillar walked
+      // from where it's welded onto the halo's side instead -- the nearest
+      // node at the roof's height, on this side, with a pillar down from it.)
+      if (runLength(run) < 150) {
+        const out = (n) => (sideLeft ? yMid - nodes[n][1] : nodes[n][1] - yMid);
+        const pool = (frontHoopNodes.length ? frontHoopNodes : live).filter((n) => n !== c0 && out(n) > 0 && nodes[n][2] >= nodes[c0][2] - 150)
+          .sort((a, b) => dist(nodes[a], nodes[c0]) - dist(nodes[b], nodes[c0]));
+        for (const n of pool) { const r = aPillarFrom(n); if (runLength(r) >= 150) { run = r; break; } }
+      }
+      return run;
+    };
+    function aPillarFrom(c) {
       const at = new Map();
       elems.forEach((e) => [e.n1, e.n2].forEach((n) => { if (!at.has(n)) at.set(n, []); at.get(n).push(e); }));
       const run = [];
@@ -2187,7 +2201,7 @@
         prevBar = best.e.bar; cur = best.o;
       }
       return run;
-    };
+    }
     // The middle of a run of elements (by length): a node there, split in if needed.
     // (frac: how far down the run, from its top -- its middle by default)
     const midNode = (run, frac) => {
@@ -2734,11 +2748,11 @@
     dashBar: (file) => /dash bar|^Transverse bar/i.test(file),
     // (the dash bar itself, without the transverse bars)
     dashOwn: (file) => /dash bar/i.test(file),
-    // (2 pieces of one bent tube meeting at a corner: a halo's windshield bar
-    // and its sides, the U over the roof -- the pillars welded under it)
+    // (2 pieces of one tube: a halo's 2 halves, the U over the roof, meeting
+    // in line at the windshield's middle -- the pillars welded onto its sides)
     sameTube: (a, b) => {
-      const halo = (f) => /^Halo (left|right)\.stl$/.test(f), wind = (f) => /^Transverse member/.test(f);
-      return (halo(a) && wind(b)) || (wind(a) && halo(b));
+      const halo = (f) => /^Halo (left|right)\.stl$/.test(f);
+      return a !== b && halo(a) && halo(b);
     },
   };
   // A whole load test, from the model's geometry: { result, curves, frames }.
