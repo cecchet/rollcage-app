@@ -71,6 +71,8 @@
     sb.auth.onAuthStateChange((event, session) => {
       ui.session = session;
       if (event === "SIGNED_IN" || event === "SIGNED_OUT") { ui.designs = ui.requests = null; if (session) load(); }
+      // (sync.js: the header's account button and cloud sync follow.)
+      window.dispatchEvent(new Event("frog-account-change"));
       render(); updateButton();
     });
     return sb;

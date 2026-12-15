@@ -73,6 +73,9 @@ body {
 .app-header-actions { display: flex; gap: 8px; margin-bottom: 6px; }
 .app-header-actions { align-items: center; }
 .app-header-actions a.btn { text-decoration: none; }
+/* The account button (sync.js): who's signed in, their plan. */
+.app-header-actions .header-account { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 600px) { .app-header-actions .header-account { max-width: 55vw; } }
 /* The FIA tutorial video: PassTech's frog-on-YouTube logo (its title shows on hover). */
 .header-video-link { display: block; height: 30px; flex: 0 0 auto; border-radius: 6px; overflow: hidden; background: #fff; border: 1px solid var(--border); }
 .header-video-link img { display: block; height: 100%; width: auto; }
@@ -1502,6 +1505,7 @@ img.gusset-loc-shot { cursor: zoom-in; }
 
 /* Design reviews (reviews.js): its dialog. */
 .reviews-dialog { max-width: 760px; }
+.reviews-dialog a { color: var(--accent); }
 .reviews-dialog h3 { margin: 0 0 4px; font-size: 1rem; }
 .reviews-desc { color: var(--muted); font-size: 0.88rem; margin: 4px 0; }
 .reviews-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin: 10px 0; }

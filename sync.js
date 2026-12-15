@@ -23,6 +23,8 @@
   const BASE_KEY = "rollcage_sync_base_v1:";
   const ON_KEY = "rollcage_sync_on_v1";
 
+  const PLAN_NAME = { free: "Free", pro_user: "Pro user", fabricator_pro: "Fabricator Pro", organization: "Club Pro" };
+  const planName = () => (ui.status ? PLAN_NAME[ui.status.plan] || ui.status.plan : "…");
   const ui = { open: false, running: false, again: false, status: null, last: null, error: null, result: null,
     signIn: { email: "", password: "", busy: false } };
   let sb = null;
@@ -54,7 +56,7 @@
     if (sb) return sb;
     sb = await app.account.client();
     sb.auth.onAuthStateChange((event) => {
-      if (event === "SIGNED_IN" || event === "SIGNED_OUT") { ui.status = null; ui.result = null; ui.error = null; if (event === "SIGNED_IN") soon(500); }
+      if (event === "SIGNED_IN" || event === "SIGNED_OUT") { ui.status = null; ui.result = null; ui.error = null; if (event === "SIGNED_IN") { setTimeout(refreshStatus, 0); soon(500); } }
       render(); refreshButton();
     });
     return sb;
@@ -71,6 +73,15 @@
     if (error) throw new Error(/my_sync_status/.test(error.message) ? "Cloud sync isn't set up on the server yet." : error.message);
     ui.status = data;
     return data;
+  }
+
+  // The plan, for the header and the library (also when sync is off on this device).
+  async function refreshStatus() {
+    try {
+      const c = await client();
+      if (session()) await loadStatus(c);
+    } catch (e) { /* shown when the dialog opens */ }
+    render(); refreshButton();
   }
 
   async function upload(c, item) {
@@ -207,8 +218,13 @@
     if (!sb) return [desc("Loading…")];
     if (!session()) return renderSignIn();
     const st = ui.status;
-    const out = [h("div", { class: "reviews-signed" }, ["Signed in as ", h("strong", {}, [app.account.me()]), " ",
-      h("button", { type: "button", class: "btn small secondary", onclick: () => sb.auth.signOut() }, ["Sign out"])])];
+    const out = [
+      h("div", { class: "reviews-signed" }, ["Signed in as ", h("strong", {}, [app.account.me()]), " · plan: ", h("strong", {}, [planName()]), " ",
+        h("button", { type: "button", class: "btn small secondary", onclick: () => sb.auth.signOut() }, ["Sign out"])]),
+      desc(h("a", { href: app.account.site + "/", target: "_blank", rel: "noopener" }, [st && st.canSync ? "Your account on PassTech Pro" : "Plans and your account on PassTech Pro"]),
+        " -- the same account works in PassTech, PassTech Pro and Digital logbooks."),
+      h("h3", { class: "reviews-sub" }, ["Cloud sync"]),
+    ];
     if (st && !st.canSync) {
       out.push(desc("Your plan doesn't include cloud sync, so this device's rollcages stay here. Cloud sync comes with Pro user ($19 a year), Fabricator Pro and Club Pro: ",
         h("a", { href: app.account.site + "/", target: "_blank", rel: "noopener" }, ["see My account on PassTech Pro"]), "."));
@@ -228,8 +244,8 @@
   }
   function render() {
     if (!ui.open) { if (overlay) { overlay.remove(); overlay = null; } return; }
-    const dialog = h("div", { class: "load-dialog reviews-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Cloud sync" }, [
-      h("div", { class: "load-dialog-header" }, [h("h2", {}, ["Cloud sync"]), h("button", { type: "button", class: "btn small secondary", onclick: close }, ["Close"])]),
+    const dialog = h("div", { class: "load-dialog reviews-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Your account" }, [
+      h("div", { class: "load-dialog-header" }, [h("h2", {}, [session() ? "Your account" : "Sign in"]), h("button", { type: "button", class: "btn small secondary", onclick: close }, ["Close"])]),
       ui.error ? h("p", { class: "reviews-message fail", onclick: () => { ui.error = null; render(); } }, [ui.error]) : null,
       renderBody(),
     ]);
@@ -237,12 +253,33 @@
     if (overlay) overlay.replaceWith(fresh); else document.body.appendChild(fresh);
     overlay = fresh;
   }
-  function refreshButton() { if (app.refreshLibrary) app.refreshLibrary(); }
+  // The account, in the header (beside How it works) and in the library: "Sign in", or who's
+  // signed in, their plan and how cloud sync is doing.
+  const syncing = () => !!(ui.status && ui.status.canSync && enabled());
+  function accountLabel() {
+    if (!session()) return "Sign in";
+    const tail = ui.running ? " (syncing…)" : ui.error ? " (sync problem)" : syncing() ? " · synced ✓" : "";
+    return "👤 " + app.account.me() + " · " + planName() + tail;
+  }
+  let headerButton = null;
+  function refreshButton() {
+    if (app.refreshLibrary) app.refreshLibrary();
+    const holder = document.getElementById("headerHelpLinks");
+    if (!holder) return;
+    if (!headerButton) {
+      headerButton = h("button", { type: "button", class: "btn small secondary header-account", onclick: openDialog }, []);
+      holder.insertBefore(headerButton, holder.firstChild);
+    }
+    headerButton.textContent = accountLabel();
+    headerButton.title = session() ? "Signed in as " + app.account.me() + " (" + planName() + "): your account and cloud sync" : "Sign in with your PassTech Pro account (cloud sync with a Pro plan)";
+  }
   if (app.addLibraryButton) app.addLibraryButton(() => ({
-    label: !session() ? "Cloud sync" : ui.running ? "Cloud sync (syncing…)" : ui.error ? "Cloud sync (problem)" : ui.status && ui.status.canSync && enabled() ? "Cloud sync ✓" : "Cloud sync",
-    title: "Keep your rollcage library the same on every device (Pro plans)",
+    label: session() ? accountLabel() : "Sign in (cloud sync)",
+    title: "Your account, and cloud sync: your rollcage library the same on every device (Pro plans)",
     onclick: openDialog,
   }));
+  if (app.setLibraryNote) app.setLibraryNote(() => (session() && syncing() ? "Saved in this browser, and synced to " + app.account.me() + "'s account." : ""));
+  refreshButton();
 
   // When: on start (already signed in), a while after each change, back online, back to the tab.
   window.addEventListener("rollcage-library-change", () => soon(4000));
@@ -250,7 +287,9 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && session() && (!ui.last || Date.now() - ms(ui.last) > 60000)) soon(500);
   });
+  // Signed in or out with Design reviews' dialog.
+  window.addEventListener("frog-account-change", () => { setTimeout(refreshStatus, 0); });
   try {
-    if (Object.keys(localStorage).some((k) => /^sb-.*-auth-token$/.test(k))) client().then(() => soon(1500), () => {});
+    if (Object.keys(localStorage).some((k) => /^sb-.*-auth-token$/.test(k))) client().then(() => { refreshStatus(); soon(1500); }, () => {});
   } catch (e) { /* no storage */ }
 })();

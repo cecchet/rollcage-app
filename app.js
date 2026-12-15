@@ -1905,6 +1905,9 @@
     // in its top row when nothing is open): getButton() returns { label,
     // title, onclick } at each render. (reviews.js: Design reviews.)
     addLibraryButton: (getButton) => { libraryExtraButtons.push(getButton); if (state.libraryOpen) render(); },
+    // The line under the library's title (sync.js: where it's saved): fn() returns its text, or
+    // nothing for the default.
+    setLibraryNote: (fn) => { libraryNote = fn; if (state.libraryOpen) render(); },
     refreshLibrary: () => { if (state.libraryOpen) render(); },
     // Creates or replaces a saved logbook (by sessionId); the open one is
     // reloaded when it has no unsaved changes.
@@ -3601,7 +3604,7 @@
           el("button", { class: "btn small secondary", onclick: close }, [pick ? "Cancel" : !templatesOnly && editingSomething() ? "Back to editing" : "Close"]),
         ]),
       ]),
-      el("div", { class: "element-desc" }, [pick ? "Pick a saved " + NOUN + " or a template: the same load test runs on it, drawn below this one's." : templatesOnly ? "Pick a cage to start the new " + NOUN + " from: a copy of it opens, ready to fill in." : "Saved in this browser only."]),
+      el("div", { class: "element-desc" }, [pick ? "Pick a saved " + NOUN + " or a template: the same load test runs on it, drawn below this one's." : templatesOnly ? "Pick a cage to start the new " + NOUN + " from: a copy of it opens, ready to fill in." : (libraryNote && libraryNote()) || "Saved in this browser only."]),
       state.libraryNotice ? el("div", { class: "library-notice" }, [state.libraryNotice]) : null,
       templatesOnly || pick ? null : el("div", { class: "toolbar", id: "library-top-actions" }, [
         el("button", { class: "btn small secondary", onclick: () => confirmDiscardIfDirty(() => { state.libraryOpen = false; startNew(); }) }, ["Start a new " + NOUN]),
@@ -3666,6 +3669,7 @@
   // the actions that apply to it, Save / Save as / PDF report.
   let libraryCurrentShot = null;
   const libraryExtraButtons = []; // see addLibraryButton
+  let libraryNote = null; // see setLibraryNote
   function libraryExtraButtonEls() {
     return libraryExtraButtons.map((get) => get()).filter(Boolean)
       .map((b) => el("button", { class: "btn small secondary", title: b.title || "", onclick: b.onclick }, [b.label]));
