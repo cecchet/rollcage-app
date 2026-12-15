@@ -1,11 +1,11 @@
 // Design reviews and logbook requests -- the Rollcage assessment tool only (the Digital logbooks /
-// Scrutineering site has its own account panel). Signed in with an email code, an owner sends a
+// PassTech Pro site has its own account panel). Signed in with an email code, an owner sends a
 // rollcage from this device's library to an approved fabricator or a listed scrutineer (the public
 // directory) for a review, or to a scrutineer who issues logbooks for a logbook. Each version
 // goes online as the rollcage file Export to file writes (photos included), and the design keeps
 // them all: its history. A reviewer opens the design here in the editor, may change it, and sends
 // it back with a note; the owner opens the latest version, changes it further, and sends it again
-// -- to the same reviewer or another. Logbook requests are issued on the Scrutineering site.
+// -- to the same reviewer or another. Logbook requests are issued on PassTech Pro.
 // Server: logbook-app's supabase/migrations/20261120000000_design_reviews.sql.
 //
 // A saved rollcage's links (in its vehicle, kept on this device only):
@@ -22,8 +22,8 @@
     anonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9wbHRxdGp4cnpsZ3Vjcmd6bmZ0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTExNjk0NTAsImV4cCI6MjEwNjc0NTQ1MH0.zp9-mI7BUpjIltkZLa707tayiQ-9SvdOomYONU36wPI",
   };
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-  // The Scrutineering site: its emails (api/notify) and where logbook requests are issued.
-  const SITE = LOCAL ? "http://localhost:5002" : "https://scrutineering.frogracing.us";
+  // PassTech Pro (formerly the Scrutineering site): its emails (api/notify) and where logbook requests are issued.
+  const SITE = LOCAL ? "http://localhost:5002" : "https://passtechpro.frogracing.us";
   const SUPABASE_JS = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js";
   const BUCKET = "design-files";
 
@@ -268,7 +268,7 @@
           h("br"), h("small", {}, [[place(x), k === "fab" ? builtFor(x) : scope(x)].filter(Boolean).join(" · ")])]),
       ]))) : all.length ? desc("Nobody matches.")
         : desc(f.kind === "logbook" ? "No scrutineer who issues logbooks is listed in the directory yet." : "Nobody is listed in the directory yet.",
-          " Fabricators and scrutineers list themselves in ", h("a", { href: SITE + "/?directory", target: "_blank", rel: "noopener" }, ["the directory on the Scrutineering site"]),
+          " Fabricators and scrutineers list themselves in ", h("a", { href: SITE + "/?directory", target: "_blank", rel: "noopener" }, ["the directory on PassTech Pro"]),
           ": ask yours to, then come back here to send it."),
       field("Message (optional)", h("textarea", { rows: 3, oninput: (e) => { f.message = e.target.value; } }, [f.message])),
       f.kind === "logbook" ? h("label", { class: "reviews-check" }, [h("input", { type: "checkbox", checked: f.keepHistory, onchange: (e) => { f.keepHistory = e.target.checked; } }),
@@ -387,7 +387,7 @@
         r.message ? desc("“" + r.message + "”") : null,
         copy ? desc("Your copy here: version " + copy.vehicle.review.seq + (changedSince(copy, copy.vehicle.review) ? ", with your changes (sent back with it)" : "")) : null,
         r.status === "open" ? h("div", { class: "reviews-actions" }, r.kind === "logbook" ? [
-          h("a", { class: "btn", href: SITE + "/?site=scrutineering", target: "_blank", rel: "noopener" }, ["Issue it on the Scrutineering site"]),
+          h("a", { class: "btn", href: SITE + "/?site=scrutineering", target: "_blank", rel: "noopener" }, ["Issue it on PassTech Pro"]),
           btn("Decline", () => sendBack(d, r, true), "secondary"),
         ] : [
           btn(copy ? "Open your copy" : "Open it in the editor", async () => {
