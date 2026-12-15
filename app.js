@@ -1966,7 +1966,6 @@
         group("Vehicle: manufacturer, model and year", ["vehicle_manufacturer", "vehicle_model", "vehicle_year"]),
         group("Owner's name", ["vehicle_owner_name"]),
         group("Owner's email", ["vehicle_owner_email"]),
-        group("Logbook number", ["vehicle_logbook_number"]),
       ];
       // An existing logbook was already issued: its paper pages (and its
       // original issue date) stand in for checking the cage against the rules.
@@ -1985,6 +1984,20 @@
         });
       }
       return items;
+    },
+    // The open logbook's cage checklist elements, part by part -- what a
+    // scrutineer can tick as verified in person: [{ id, name, part }].
+    // Empty when the cage has no checklist (a paper logbook brought in).
+    cageElements: () => {
+      const path = RULES[state.vehicle.org] && RULES[state.vehicle.org].paths[state.pathId];
+      if (!path) return [];
+      const { phases } = computeUsedPhases(path);
+      const out = [];
+      [1, 2, INSTALLATION_PHASE, WELDS_PHASE, SEATS_PHASE].forEach((phase) => (phases[phase] || []).forEach((elm) => {
+        if (elm.evaluationType === "text" || elm.evaluationType === "longtext" || elm.requirement === "informational") return;
+        out.push({ id: elm.id, name: elm.name, part: PHASE_TITLES[phase] });
+      }));
+      return out;
     },
     // An existing (already issued, paper) logbook rather than a new one.
     isExistingLogbook: () => isExistingLogbook(),
@@ -3707,7 +3720,9 @@
   // outline and message (logbookField) and the issue checklist
   // (issueReadiness). Ids are answers, plus vehicle_org (the sanctioning
   // body), vehicle_logbook_date and paper_logbook_photos.
-  const LOGBOOK_REQUIRED_FIELDS = ["vehicle_org", "vehicle_manufacturer", "vehicle_model", "vehicle_year", "vehicle_owner_name", "vehicle_owner_email", "vehicle_logbook_number"];
+  // (The body's own logbook number is optional: it goes with that body's
+  // endorsement, and PassTech has none -- the digital number is the logbook's.)
+  const LOGBOOK_REQUIRED_FIELDS = ["vehicle_org", "vehicle_manufacturer", "vehicle_model", "vehicle_year", "vehicle_owner_name", "vehicle_owner_email"];
   function logbookFieldProblem(id) {
     if (!CFG.logbook || (state.vehicle && state.vehicle.server)) return null;
     const existing = isExistingLogbook();
