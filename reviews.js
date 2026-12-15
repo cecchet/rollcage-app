@@ -408,14 +408,28 @@
   }
 
   // ---- Sign-in ----
+  // The PassTech Pro account: an email and a password (or, once, an emailed code). Creating an
+  // account and setting a forgotten password happen on PassTech Pro.
+  async function passwordSignIn() {
+    const email = ui.signIn.email.trim();
+    if (!email.includes("@") || !ui.signIn.password) return say("fail", "Enter your email and your password.");
+    ui.signIn.busy = true; render();
+    try {
+      const c = await client();
+      const { error } = await c.auth.signInWithPassword({ email, password: ui.signIn.password });
+      if (error) throw new Error(/invalid login/i.test(error.message) ? "Wrong email or password. No password yet? Set one on PassTech Pro (Forgot your password?)." : error.message);
+      ui.signIn.password = ""; ui.message = null;
+    } catch (e) { fail(e); }
+    ui.signIn.busy = false; render();
+  }
   async function sendCode() {
     const email = ui.signIn.email.trim();
     if (!email.includes("@")) return say("fail", "Enter your email address.");
     ui.signIn.busy = true; render();
     try {
       const c = await client();
-      const { error } = await c.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
-      if (error) throw error;
+      const { error } = await c.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: false } });
+      if (error) throw new Error(/signups not allowed|not found/i.test(error.message) ? "No account with this email: create one on PassTech Pro." : error.message);
       ui.signIn.sent = true; ui.message = null;
     } catch (e) { fail(e); }
     ui.signIn.busy = false; render();
@@ -431,13 +445,19 @@
     if (ui.signIn.sent) return [
       desc("We sent a sign-in email to ", h("strong", {}, [ui.signIn.email]), ". Open its link on this device, or type the code it contains:"),
       field("Code", input({ value: ui.signIn.code, inputmode: "numeric", autocomplete: "one-time-code", placeholder: "123456" }, (v) => { ui.signIn.code = v; })),
-      h("div", { class: "reviews-actions" }, [btn("Sign in", verify), btn("Use another email", () => { ui.signIn.sent = false; ui.signIn.code = ""; render(); }, "secondary")]),
+      h("div", { class: "reviews-actions" }, [btn("Sign in", verify), btn("Back", () => { ui.signIn.sent = false; ui.signIn.code = ""; render(); }, "secondary")]),
     ];
+    const link = (q, text) => h("a", { href: SITE + "/" + q, target: "_blank", rel: "noopener" }, [text]);
     return [
       desc("Send your roll cage design to an approved fabricator or a scrutineer for review, or to a scrutineer for its logbook -- and keep track of every version. Fabricators and scrutineers review designs here too."),
-      desc("Sign in with your email: no password, we email you a code. Your rollcages stay on this device; only what you send goes online."),
-      field("Email", input({ value: ui.signIn.email, inputmode: "email", autocomplete: "email", placeholder: "you@example.com", onkeydown: (e) => { if (e.key === "Enter") sendCode(); } }, (v) => { ui.signIn.email = v; })),
-      h("div", { class: "reviews-actions" }, [h("button", { type: "button", class: "btn", disabled: ui.signIn.busy, onclick: sendCode }, [ui.signIn.busy ? "Sending…" : "Email me a sign-in code"])]),
+      desc("Sign in with your PassTech Pro account. Your rollcages stay on this device; only what you send goes online."),
+      field("Email", input({ value: ui.signIn.email, inputmode: "email", autocomplete: "email", placeholder: "you@example.com" }, (v) => { ui.signIn.email = v; })),
+      field("Password", input({ type: "password", value: ui.signIn.password || "", autocomplete: "current-password", onkeydown: (e) => { if (e.key === "Enter") passwordSignIn(); } }, (v) => { ui.signIn.password = v; })),
+      h("div", { class: "reviews-actions" }, [
+        h("button", { type: "button", class: "btn", disabled: ui.signIn.busy, onclick: passwordSignIn }, [ui.signIn.busy ? "Signing in…" : "Sign in"]),
+        h("button", { type: "button", class: "btn secondary", disabled: ui.signIn.busy, onclick: sendCode }, ["Email me a sign-in code"]),
+      ]),
+      desc("No account yet? ", link("?signup", "Create one on PassTech Pro"), " (free). Forgot your password? ", link("?reset", "Set a new one"), "."),
     ];
   }
 
