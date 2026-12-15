@@ -100,6 +100,11 @@
     }
   }
 
+  // Tells cloud sync (sync.js) that the library changed: saved, renamed, deleted or imported.
+  function libraryChanged() {
+    try { window.dispatchEvent(new Event("rollcage-library-change")); } catch (e) { /* old browser */ }
+  }
+
   function saveCurrent() {
     if (!state.sessionId) return;
     const all = loadAll();
@@ -116,6 +121,7 @@
       updatedAt: new Date().toISOString(),
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    libraryChanged();
   }
 
   // Every edit marks the rollcage dirty instead of persisting immediately --
@@ -1759,8 +1765,9 @@
   function renameSession(sessionId, name) {
     const all = loadAll();
     if (all[sessionId]) {
-      all[sessionId] = { ...all[sessionId], vehicle: { ...all[sessionId].vehicle, name } };
+      all[sessionId] = { ...all[sessionId], vehicle: { ...all[sessionId].vehicle, name }, updatedAt: new Date().toISOString() };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+      libraryChanged();
     }
     if (sessionId === state.sessionId) state.vehicle = { ...state.vehicle, name };
     render();
@@ -1905,6 +1912,7 @@
       const all = loadAll();
       all[record.sessionId] = Object.assign({}, record, { updatedAt: new Date().toISOString() });
       localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+      libraryChanged();
       if (record.sessionId === state.sessionId && !state.dirty) loadSession(record.sessionId);
       else render();
     },
@@ -2015,6 +2023,17 @@
     // Adds (or with opts.replace, replaces) a saved one from export file data
     // -- see importSessionData. Resolves with its sessionId.
     importData: (data, opts) => importSessionData(data, opts),
+    // Cloud sync (sync.js): the saved ones ({ id, name, updatedAt }); one's
+    // 3D snapshot ({ photo } or null) and storing one; deleting a saved one
+    // without asking (not the open one while it has unsaved changes: false).
+    syncList: () => Object.values(loadAll()).map((s) => ({ id: s.sessionId, name: (s.vehicle && s.vehicle.name) || "", updatedAt: s.updatedAt || "" })),
+    getThumb: (sessionId) => getPictureRecord(sessionThumbId(sessionId)).catch(() => null),
+    putThumb: (sessionId, record) => { delete pictureImageCache[sessionThumbId(sessionId)]; return putPictureRecord(sessionThumbId(sessionId), record).catch(() => {}); },
+    syncDelete: (sessionId) => {
+      if (sessionId === state.sessionId && state.dirty) return false;
+      deleteSavedRollcage(sessionId, true);
+      return true;
+    },
     // Removes a stored photo (one put by a download that then failed).
     deletePhoto: (id) => Promise.resolve(deletePictureRecord(id)).catch(() => {}),
     // Links the open logbook to its online copy (after issuing or
@@ -2174,12 +2193,15 @@
   // opts: open (open it once in), onOpen(sessionId, notice), replace (a saved
   // one's sessionId to replace -- its photos go too), vehicle (merged into
   // its vehicle: e.g. a design review's link). Resolves with its sessionId.
+  // Cloud sync (sync.js): id (a new one keeps this sessionId), updatedAt
+  // (kept as is), quiet (no library notice, nothing selected).
   function importSessionData(data, opts) {
     return new Promise((resolve, reject) => {
       if (!data || typeof data !== "object" || !data.vehicle || !data.answers) return reject(new Error("That file isn't a valid " + NOUN + " export."));
       const all = loadAll();
       const replaced = opts && opts.replace && all[opts.replace] ? all[opts.replace] : null;
-      const sessionId = replaced ? replaced.sessionId : uid();
+      const sessionId = replaced ? replaced.sessionId : (opts && opts.id) || uid();
+      const quiet = !!(opts && opts.quiet);
       const fromOrg = data.vehicle.org;
       const org = knownOrg(fromOrg);
       const name = data.vehicle.name || "Unnamed " + NOUN;
@@ -2203,8 +2225,10 @@
       );
       const photoCount = Object.keys(newIds).length;
       notes.push(photoCount ? photoCount + " photo" + (photoCount === 1 ? "" : "s") + " restored." : data.images ? "It has no photos." : "This file is from an older export without photos.");
-      state.libraryNotice = "Imported \"" + name + "\". " + notes.join(" ");
-      state.librarySelectedId = sessionId;
+      if (!quiet) {
+        state.libraryNotice = "Imported \"" + name + "\". " + notes.join(" ");
+        state.librarySelectedId = sessionId;
+      }
       all[sessionId] = {
         sessionId,
         vehicle: Object.assign({}, data.vehicle, { org }, opts && opts.vehicle),
@@ -2215,7 +2239,7 @@
         paperLogbookPhotos: refs.paperLogbookPhotos,
         vehiclePhotos: refs.vehiclePhotos,
         events: refs.events,
-        updatedAt: new Date().toISOString(),
+        updatedAt: (opts && opts.updatedAt) || new Date().toISOString(),
       };
       Promise.all(Object.keys(newIds).map((oldId) => putPictureRecord(newIds[oldId], images[oldId]))).then(() => {
         try {
@@ -2226,6 +2250,7 @@
         }
         // The replaced one's photos (the new copy has its own).
         if (replaced) mapSessionPictureIds(replaced, (id) => { if (id) deletePictureRecord(id); return id; });
+        if (!quiet) libraryChanged();
         resolve(sessionId);
         if (opts && opts.open) {
           // (The replaced one, open with no unsaved changes: just reloaded.)
@@ -2649,6 +2674,7 @@
     const all = loadAll();
     delete all[sessionId];
     localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    libraryChanged();
     deletePictureRecord(sessionThumbId(sessionId));
     // Its photos too (each saved rollcage has its own copies -- see
     // cloneStoredPicture; the open one is replaced by a blank one below).

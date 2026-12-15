@@ -1,0 +1,256 @@
+// Cloud sync -- the Rollcage assessment tool only. With a Pro plan (Pro user, Fabricator Pro, Club
+// Pro), the rollcage library on this device is kept the same as the account's online copy, so it's
+// the same on every device the account signs in on. Each saved rollcage goes online as the file
+// Export to file writes (photos included, plus its 3D snapshot), one file each.
+// Server: logbook-app's supabase/migrations/20261217000000_cloud_sync.sql (sync_items, the
+// 'cloud-sync' bucket). Signing in is reviews.js's (app.account): the same PassTech Pro account.
+//
+// How two copies are matched up: each saved rollcage has its updatedAt (set on Save, rename,
+// import). This device remembers, per account, the updatedAt each one had when the two copies
+// last agreed (the base). Then, for each rollcage:
+//   - on both sides: the newer one wins (copied over the other);
+//   - only here: uploaded -- unless it was deleted online since (then deleted here, if unchanged
+//     here since);
+//   - only online: downloaded -- unless it was deleted here since (then deleted online, if
+//     unchanged online since).
+// Without a Pro plan (a plan that ended), it only downloads: what was synced stays readable.
+(function () {
+  if ((window.APP_CONFIG || {}).logbook) return;
+  const app = window.RollcageApp;
+  if (!app || !app.account || !app.syncList) return;
+  const BUCKET = "cloud-sync";
+  const KIND = "rollcage";
+  const BASE_KEY = "rollcage_sync_base_v1:";
+  const ON_KEY = "rollcage_sync_on_v1";
+
+  const ui = { open: false, running: false, again: false, status: null, last: null, error: null, result: null,
+    signIn: { email: "", password: "", busy: false } };
+  let sb = null;
+  let timer = null;
+
+  // ---- DOM helpers (as in reviews.js) ----
+  function h(tag, attrs, children) {
+    const node = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => {
+      if (v == null || v === false) return;
+      if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+      else if (k === "value") node.value = v;
+      else node.setAttribute(k, v === true ? "" : v);
+    });
+    (children || []).flat(4).forEach((c) => { if (c != null && c !== false) node.append(c.nodeType ? c : String(c)); });
+    return node;
+  }
+  const desc = (...c) => h("p", { class: "reviews-desc" }, c);
+  const btn = (label, onclick, cls, disabled) => h("button", { type: "button", class: "btn " + (cls || ""), disabled: !!disabled, onclick }, [label]);
+  const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+  const mb = (bytes) => (bytes / 1048576 < 10 ? (bytes / 1048576).toFixed(1) : Math.round(bytes / 1048576)) + " MB";
+  const when = (d) => (d ? new Date(d).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "");
+  const ms = (t) => (t ? Date.parse(t) || 0 : 0);
+
+  // ---- Server ----
+  const session = () => app.account.session();
+  const userId = () => (session() && session().user && session().user.id) || null;
+  async function client() {
+    if (sb) return sb;
+    sb = await app.account.client();
+    sb.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_IN" || event === "SIGNED_OUT") { ui.status = null; ui.result = null; ui.error = null; if (event === "SIGNED_IN") soon(500); }
+      render(); refreshButton();
+    });
+    return sb;
+  }
+  const filePath = (id) => userId() + "/" + KIND + "/" + id + ".json";
+  function baseOf() {
+    try { return JSON.parse(localStorage.getItem(BASE_KEY + userId())) || {}; } catch (e) { return {}; }
+  }
+  function saveBase(base) {
+    try { localStorage.setItem(BASE_KEY + userId(), JSON.stringify(base)); } catch (e) { /* storage full: it just compares more next time */ }
+  }
+  async function loadStatus(c) {
+    const { data, error } = await c.rpc("my_sync_status");
+    if (error) throw new Error(/my_sync_status/.test(error.message) ? "Cloud sync isn't set up on the server yet." : error.message);
+    ui.status = data;
+    return data;
+  }
+
+  async function upload(c, item) {
+    const data = await app.fileData(item.id);
+    if (!data) return false;
+    const thumb = await app.getThumb(item.id);
+    if (thumb && thumb.photo) data.thumbnail = { photo: thumb.photo };
+    const text = JSON.stringify(data);
+    const up = await c.storage.from(BUCKET).upload(filePath(item.id), new Blob([text], { type: "application/json" }), { upsert: true, contentType: "application/json" });
+    if (up.error) throw new Error("Couldn't upload \"" + (item.name || "a rollcage") + "\": " + up.error.message);
+    const { error } = await c.from("sync_items").upsert({ owner: userId(), kind: KIND, item_id: item.id, name: (item.name || "").slice(0, 200),
+      updated_at: item.updatedAt, deleted: false, size: text.length }, { onConflict: "owner,kind,item_id" });
+    if (error) throw new Error(/row-level security/i.test(error.message) ? "Your account is full, or its plan no longer includes cloud sync." : error.message);
+    return true;
+  }
+  async function download(c, row, exists) {
+    const { data: blob, error } = await c.storage.from(BUCKET).download(filePath(row.item_id));
+    if (error) throw new Error("Couldn't download \"" + (row.name || "a rollcage") + "\": " + error.message);
+    const data = JSON.parse(await blob.text());
+    const thumb = data.thumbnail; delete data.thumbnail;
+    await app.importData(data, exists ? { replace: row.item_id, updatedAt: row.updated_at, quiet: true } : { id: row.item_id, updatedAt: row.updated_at, quiet: true });
+    if (thumb && thumb.photo) await app.putThumb(row.item_id, { photo: thumb.photo, screenshot: null });
+  }
+  async function removeOnline(c, id) {
+    const { error } = await c.from("sync_items").upsert({ owner: userId(), kind: KIND, item_id: id, updated_at: new Date().toISOString(), deleted: true, size: 0 },
+      { onConflict: "owner,kind,item_id" });
+    if (error) throw new Error(error.message);
+    await c.storage.from(BUCKET).remove([filePath(id)]);
+  }
+
+  // One pass: see the top of this file.
+  async function syncOnce() {
+    const c = await client();
+    if (!session()) return null;
+    const status = await loadStatus(c);
+    const write = !!status.canSync;
+    const { data: rows, error } = await c.from("sync_items").select("item_id,name,updated_at,deleted").eq("kind", KIND);
+    if (error) throw new Error(error.message);
+    const remote = new Map(rows.map((r) => [r.item_id, r]));
+    const local = new Map(app.syncList().map((s) => [s.id, s]));
+    const base = baseOf();
+    const done = { up: 0, down: 0, deletedHere: 0, deletedOnline: 0, kept: 0 };
+    const ids = new Set([...remote.keys(), ...local.keys(), ...Object.keys(base)]);
+    for (const id of ids) {
+      const L = local.get(id), R = remote.get(id), B = base[id];
+      if (L && R && !R.deleted) {
+        if (ms(L.updatedAt) > ms(R.updated_at)) { if (write && await upload(c, L)) { done.up++; base[id] = L.updatedAt; } }
+        else if (ms(R.updated_at) > ms(L.updatedAt)) { await download(c, R, true); done.down++; base[id] = R.updated_at; }
+        else base[id] = L.updatedAt;
+      } else if (L && R && R.deleted) {
+        if (B && ms(L.updatedAt) <= ms(B)) { if (app.syncDelete(id)) { done.deletedHere++; delete base[id]; } else done.kept++; }
+        else if (write && await upload(c, L)) { done.up++; base[id] = L.updatedAt; }
+      } else if (L) {
+        if (write && await upload(c, L)) { done.up++; base[id] = L.updatedAt; }
+      } else if (R && !R.deleted) {
+        if (B && ms(R.updated_at) <= ms(B)) { if (write) { await removeOnline(c, id); done.deletedOnline++; delete base[id]; } }
+        else { await download(c, R, false); done.down++; base[id] = R.updated_at; }
+      } else delete base[id];
+      saveBase(base);
+    }
+    if (done.up || done.deletedOnline) await loadStatus(c).catch(() => {});
+    return done;
+  }
+  // Runs a pass now (or right after the one running).
+  async function run() {
+    if (ui.running) { ui.again = true; return; }
+    if (!navigator.onLine || !session()) return;
+    ui.running = true; ui.error = null; render(); refreshButton();
+    try {
+      const done = await syncOnce();
+      if (done) { ui.last = new Date().toISOString(); ui.result = done; }
+    } catch (e) { ui.error = (e && e.message) || String(e); }
+    ui.running = false; render(); refreshButton();
+    if (app.refreshLibrary) app.refreshLibrary();
+    if (ui.again) { ui.again = false; soon(1000); }
+  }
+  function soon(delay) {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (enabled()) run(); }, delay);
+  }
+  // On unless turned off on this device.
+  function enabled() {
+    try { return localStorage.getItem(ON_KEY) !== "0"; } catch (e) { return true; }
+  }
+  function setEnabled(on) {
+    try { localStorage.setItem(ON_KEY, on ? "1" : "0"); } catch (e) { /* storage blocked */ }
+    if (on) soon(0);
+    render(); refreshButton();
+  }
+
+  // ---- Sign-in (the same account as Design reviews) ----
+  async function signIn() {
+    const f = ui.signIn, email = f.email.trim();
+    if (!email.includes("@") || !f.password) { ui.error = "Enter your email and your password."; return render(); }
+    f.busy = true; ui.error = null; render();
+    try {
+      const c = await client();
+      const { error } = await c.auth.signInWithPassword({ email, password: f.password });
+      if (error) throw new Error(/invalid login/i.test(error.message) ? "Wrong email or password. No password yet? Set one on PassTech Pro (Forgot your password?)." : error.message);
+      f.password = "";
+    } catch (e) { ui.error = e.message; }
+    f.busy = false; render();
+  }
+  function renderSignIn() {
+    const f = ui.signIn, site = app.account.site;
+    const link = (q, text) => h("a", { href: site + "/" + q, target: "_blank", rel: "noopener" }, [text]);
+    return [
+      desc("Sign in with your PassTech Pro account to keep your rollcage library the same on every device. Cloud sync comes with Pro user ($19 a year), Fabricator Pro and Club Pro."),
+      h("label", { class: "reviews-field" }, [h("span", {}, ["Email"]), h("input", { type: "text", value: f.email, inputmode: "email", autocomplete: "email", placeholder: "you@example.com", oninput: (e) => { f.email = e.target.value; } })]),
+      h("label", { class: "reviews-field" }, [h("span", {}, ["Password"]), h("input", { type: "password", value: f.password, autocomplete: "current-password",
+        oninput: (e) => { f.password = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter") signIn(); } })]),
+      h("div", { class: "reviews-actions" }, [btn(f.busy ? "Signing in…" : "Sign in", signIn, "", f.busy)]),
+      desc("No account yet? ", link("?signup", "Create one on PassTech Pro"), ". Forgot your password? ", link("?reset", "Set a new one"), "."),
+    ];
+  }
+
+  // ---- The dialog ----
+  let overlay = null;
+  function close() { ui.open = false; render(); }
+  function openDialog() {
+    ui.open = true; render();
+    client().then(() => { render(); if (session() && !ui.running) run(); }, (e) => { ui.error = e.message; render(); });
+  }
+  function summary(r) {
+    const parts = [];
+    if (r.up) parts.push(plural(r.up, "rollcage") + " uploaded");
+    if (r.down) parts.push(plural(r.down, "rollcage") + " downloaded");
+    if (r.deletedHere) parts.push(plural(r.deletedHere, "rollcage") + " deleted here (deleted on another device)");
+    if (r.deletedOnline) parts.push(plural(r.deletedOnline, "rollcage") + " deleted online (deleted here)");
+    if (r.kept) parts.push(plural(r.kept, "rollcage") + " deleted on another device but open here with unsaved changes: kept");
+    return parts.length ? parts.join("; ") + "." : "Everything was already in sync.";
+  }
+  function renderBody() {
+    if (!sb) return [desc("Loading…")];
+    if (!session()) return renderSignIn();
+    const st = ui.status;
+    const out = [h("div", { class: "reviews-signed" }, ["Signed in as ", h("strong", {}, [app.account.me()]), " ",
+      h("button", { type: "button", class: "btn small secondary", onclick: () => sb.auth.signOut() }, ["Sign out"])])];
+    if (st && !st.canSync) {
+      out.push(desc("Your plan doesn't include cloud sync, so this device's rollcages stay here. Cloud sync comes with Pro user ($19 a year), Fabricator Pro and Club Pro: ",
+        h("a", { href: app.account.site + "/", target: "_blank", rel: "noopener" }, ["see My account on PassTech Pro"]), "."));
+      if (st.count) out.push(desc("What was synced before (" + plural(st.count, "item") + ") is still downloaded to this device."));
+    } else if (st) {
+      out.push(desc("Your rollcage library is kept the same on every device you sign in on: saving, renaming or deleting a rollcage here does the same everywhere, photos included. A rollcage changed on two devices keeps the newest change."));
+      out.push(desc("Online: " + plural(st.count, "item") + ", " + mb(st.bytes) + " of " + mb(st.quotaBytes) + "."));
+    }
+    out.push(h("p", { class: "reviews-desc" }, [
+      ui.running ? "Syncing…" : !enabled() ? "Cloud sync is off on this device." : ui.last ? "Last synced " + when(ui.last) + ". " + (ui.result ? summary(ui.result) : "") : !navigator.onLine ? "Offline: it syncs once you're back online." : "",
+    ]));
+    out.push(h("div", { class: "reviews-actions" }, [
+      enabled() ? btn(ui.running ? "Syncing…" : "Sync now", () => run(), "", ui.running || !navigator.onLine) : null,
+      btn(enabled() ? "Turn off on this device" : "Turn on on this device", () => setEnabled(!enabled()), "secondary"),
+    ]));
+    return out;
+  }
+  function render() {
+    if (!ui.open) { if (overlay) { overlay.remove(); overlay = null; } return; }
+    const dialog = h("div", { class: "load-dialog reviews-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Cloud sync" }, [
+      h("div", { class: "load-dialog-header" }, [h("h2", {}, ["Cloud sync"]), h("button", { type: "button", class: "btn small secondary", onclick: close }, ["Close"])]),
+      ui.error ? h("p", { class: "reviews-message fail", onclick: () => { ui.error = null; render(); } }, [ui.error]) : null,
+      renderBody(),
+    ]);
+    const fresh = h("div", { class: "modal-overlay", onclick: (e) => { if (e.target === e.currentTarget) close(); } }, [dialog]);
+    if (overlay) overlay.replaceWith(fresh); else document.body.appendChild(fresh);
+    overlay = fresh;
+  }
+  function refreshButton() { if (app.refreshLibrary) app.refreshLibrary(); }
+  if (app.addLibraryButton) app.addLibraryButton(() => ({
+    label: !session() ? "Cloud sync" : ui.running ? "Cloud sync (syncing…)" : ui.error ? "Cloud sync (problem)" : ui.status && ui.status.canSync && enabled() ? "Cloud sync ✓" : "Cloud sync",
+    title: "Keep your rollcage library the same on every device (Pro plans)",
+    onclick: openDialog,
+  }));
+
+  // When: on start (already signed in), a while after each change, back online, back to the tab.
+  window.addEventListener("rollcage-library-change", () => soon(4000));
+  window.addEventListener("online", () => soon(1000));
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && session() && (!ui.last || Date.now() - ms(ui.last) > 60000)) soon(500);
+  });
+  try {
+    if (Object.keys(localStorage).some((k) => /^sb-.*-auth-token$/.test(k))) client().then(() => soon(1500), () => {});
+  } catch (e) { /* no storage */ }
+})();

@@ -450,7 +450,7 @@
     const link = (q, text) => h("a", { href: SITE + "/" + q, target: "_blank", rel: "noopener" }, [text]);
     return [
       desc("Send your roll cage design to an approved fabricator or a scrutineer for review, or to a scrutineer for its logbook -- and keep track of every version. Fabricators and scrutineers review designs here too."),
-      desc("Sign in with your PassTech Pro account. Your rollcages stay on this device; only what you send goes online."),
+      desc("Sign in with your PassTech Pro account. Only what you send goes online (and, with a Pro plan, your library through Cloud sync)."),
       field("Email", input({ value: ui.signIn.email, inputmode: "email", autocomplete: "email", placeholder: "you@example.com" }, (v) => { ui.signIn.email = v; })),
       field("Password", input({ type: "password", value: ui.signIn.password || "", autocomplete: "current-password", onkeydown: (e) => { if (e.key === "Enter") passwordSignIn(); } }, (v) => { ui.signIn.password = v; })),
       h("div", { class: "reviews-actions" }, [
@@ -490,6 +490,9 @@
     overlay = fresh;
     overlay.scrollTop = scroll;
   }
+  // The signed-in account, for cloud sync (sync.js): the same client and session.
+  app.account = { client, session: () => ui.session, site: SITE, me: () => me() };
+
   // The library's button, beside the export buttons (with what waits for this person, once signed in).
   function updateButton() {
     if (app.refreshLibrary) app.refreshLibrary();
