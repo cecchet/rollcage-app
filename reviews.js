@@ -485,6 +485,9 @@
     const waiting = (ui.requests || []).filter((d) => d.requests.some((r) => r.mine && r.status === "open")).length;
     return { label: "Design reviews" + (waiting ? " (" + waiting + ")" : ""), title: "Send a rollcage to a fabricator or scrutineer for review, or request a logbook", onclick: openDialog };
   });
+  // The fabricator and scrutineer directory (public, on PassTech Pro): beside Design reviews.
+  if (app.addLibraryButton) app.addLibraryButton(() => ({ label: "Find a fabricator or scrutineer ↗", title: "Roll cage fabricators and scrutineers near you (the directory on PassTech Pro)",
+    onclick: () => window.open(SITE + "/?directory", "_blank", "noopener") }));
   // A sign-in link from the email lands here (#access_token=...): sign in and open the dialog.
   if (/access_token=|[?&]code=/.test(location.hash + location.search)) openDialog();
   // Already signed in on this device: what's waiting, on the button.
