@@ -419,7 +419,8 @@
     try {
       const c = await client();
       const { error } = await c.auth.signInWithPassword({ email, password: ui.signIn.password });
-      if (error) throw new Error(/invalid login/i.test(error.message) ? "Wrong email or password. No password yet? Set one on PassTech Pro (Forgot your password?)." : error.message);
+      if (error) throw new Error(/invalid login/i.test(error.message) ? "Wrong email or password. No password yet? Set one on PassTech Pro (Forgot your password?)."
+        : /not confirmed/i.test(error.message) ? "Confirm your email address first, with the code we emailed you. Lost it? Sign in on PassTech Pro to get it sent again." : error.message);
       ui.signIn.password = ""; ui.message = null;
     } catch (e) { fail(e); }
     ui.signIn.busy = false; render();
