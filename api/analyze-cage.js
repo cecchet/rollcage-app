@@ -15,7 +15,33 @@
 // Overridable per deployment (Vercel environment variable GEMINI_MODEL) to
 // try a stronger model without a code change.
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const geminiUrl = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+// Fabricator Pro and Club Pro (system admins too): the advanced model (GEMINI_PRO_MODEL), on the
+// paid key first. The page sends its PassTech Pro sign-in token (Authorization: Bearer ...);
+// the plan is checked with the database's my_sync_status(), remembered a few minutes per token.
+// No token, another plan, or any failure: the free model, as before.
+const PRO_MODEL = process.env.GEMINI_PRO_MODEL || "gemini-3.6-flash";
+const SUPABASE_URL = process.env.SUPABASE_URL || "https://opltqtjxrzlgucrgznft.supabase.co";
+const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9wbHRxdGp4cnpsZ3Vjcmd6bmZ0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTExNjk0NTAsImV4cCI6MjEwNjc0NTQ1MH0.zp9-mI7BUpjIltkZLa707tayiQ-9SvdOomYONU36wPI";
+const PRO_PLANS = ["fabricator_pro", "organization"];
+const proCache = new Map();
+async function isProRequest(req) {
+  const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
+  if (!m) return false;
+  const token = m[1].trim();
+  const hit = proCache.get(token);
+  if (hit && Date.now() - hit.at < 5 * 60000) return hit.pro;
+  let pro = false;
+  try {
+    const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/my_sync_status", {
+      method: "POST", headers: { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: "{}" });
+    if (r.ok) pro = PRO_PLANS.includes((await r.json()).plan);
+  } catch (e) { pro = false; }
+  if (proCache.size > 2000) proCache.clear();
+  proCache.set(token, { pro, at: Date.now() });
+  return pro;
+}
 
 // Same 2-key pattern as PassTech: GEMINI_API_KEY is a free-tier key (used
 // first, at no cost); GEMINI_API_KEY_PAID is an optional tier-1 (paid) key
@@ -154,7 +180,10 @@ module.exports = async function handler(req, res) {
     return;
   }
 
-  const apiKeys = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_PAID].filter(Boolean);
+  // Fabricator Pro / Club Pro: the advanced model, paid key first (its free quota is tiny).
+  const pro = await isProRequest(req);
+  const model = pro ? PRO_MODEL : GEMINI_MODEL;
+  const apiKeys = (pro ? [process.env.GEMINI_API_KEY_PAID, process.env.GEMINI_API_KEY] : [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_PAID]).filter(Boolean);
   if (!apiKeys.length) {
     res.status(500).json({ error: "Neither GEMINI_API_KEY nor GEMINI_API_KEY_PAID is configured on the server. Add at least one under the Vercel project's Settings -> Environment Variables, then redeploy." });
     return;
@@ -203,7 +232,7 @@ module.exports = async function handler(req, res) {
   let lastErr = null;
   for (let i = 0; i < apiKeys.length; i++) {
     try {
-      const geminiRes = await fetch(GEMINI_URL, {
+      const geminiRes = await fetch(geminiUrl(model), {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKeys[i] },
         body: JSON.stringify(requestBody),

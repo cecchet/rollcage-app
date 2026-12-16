@@ -1905,6 +1905,8 @@
     // in its top row when nothing is open): getButton() returns { label,
     // title, onclick } at each render. (reviews.js: Design reviews.)
     addLibraryButton: (getButton) => { libraryExtraButtons.push(getButton); if (state.libraryOpen) render(); },
+    // The sign-in token for the AI photo analysis (reviews.js): fn() returns it, or null.
+    setAuthTokenProvider: (fn) => { authTokenFor = fn; },
     // The line under the library's title (sync.js: where it's saved): fn() returns its text, or
     // nothing for the default.
     setLibraryNote: (fn) => { libraryNote = fn; if (state.libraryOpen) render(); },
@@ -5270,10 +5272,14 @@
   // below (the only caller now that whole-checklist batch analysis is gone).
   // Throws on any failure (network, non-2xx, bad JSON) rather than returning
   // an error shape, so callers can use plain try/catch.
+  // Signed in (reviews.js's account): the token goes along, so a Fabricator Pro or Club Pro
+  // account gets the advanced model (api/analyze-cage.js checks the plan itself).
+  let authTokenFor = null; // see setAuthTokenProvider
   async function callAnalyzeCageApi(images, elements) {
+    const token = authTokenFor ? await Promise.resolve(authTokenFor()).catch(() => null) : null;
     const resp = await fetch(CFG.apiUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: Object.assign({ "Content-Type": "application/json" }, token ? { Authorization: "Bearer " + token } : {}),
       body: JSON.stringify({ images, elements }),
     });
     let json = null;

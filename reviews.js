@@ -1,5 +1,5 @@
 // Design reviews and logbook requests -- the Rollcage assessment tool only (the Digital logbooks /
-// PassTech Pro site has its own account panel). Signed in with an email code, an owner sends a
+// PassTech Pro site has its own account panel). Signed in with the PassTech Pro account, an owner sends a
 // rollcage from this device's library to an approved fabricator or a listed scrutineer (the public
 // directory) for a review, or to a scrutineer who issues logbooks for a logbook. Each version
 // goes online as the rollcage file Export to file writes (photos included), and the design keeps
@@ -27,7 +27,7 @@
   const SUPABASE_JS = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js";
   const BUCKET = "design-files";
 
-  const ui = { open: false, session: null, signIn: { email: "", code: "", sent: false, busy: false }, tab: "mine",
+  const ui = { open: false, session: null, signIn: { email: "", password: "", busy: false }, tab: "mine",
     designs: null, requests: null, form: null, busy: null, message: null, dir: null, show: {} };
   let sb = null;
 
@@ -410,8 +410,8 @@
   }
 
   // ---- Sign-in ----
-  // The PassTech Pro account: an email and a password (or, once, an emailed code). Creating an
-  // account and setting a forgotten password happen on PassTech Pro.
+  // The PassTech Pro account: an email and a password. Creating an account and setting a
+  // forgotten password happen on PassTech Pro.
   async function passwordSignIn() {
     const email = ui.signIn.email.trim();
     if (!email.includes("@") || !ui.signIn.password) return say("fail", "Enter your email and your password.");
@@ -424,31 +424,7 @@
     } catch (e) { fail(e); }
     ui.signIn.busy = false; render();
   }
-  async function sendCode() {
-    const email = ui.signIn.email.trim();
-    if (!email.includes("@")) return say("fail", "Enter your email address.");
-    ui.signIn.busy = true; render();
-    try {
-      const c = await client();
-      const { error } = await c.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: false } });
-      if (error) throw new Error(/signups not allowed|not found/i.test(error.message) ? "No account with this email: create one on PassTech Pro." : error.message);
-      ui.signIn.sent = true; ui.message = null;
-    } catch (e) { fail(e); }
-    ui.signIn.busy = false; render();
-  }
-  async function verify() {
-    try {
-      const c = await client();
-      const { error } = await c.auth.verifyOtp({ email: ui.signIn.email.trim(), token: ui.signIn.code.trim(), type: "email" });
-      if (error) throw error;
-    } catch (e) { fail(e); }
-  }
   function renderSignIn() {
-    if (ui.signIn.sent) return [
-      desc("We sent a sign-in email to ", h("strong", {}, [ui.signIn.email]), ". Open its link on this device, or type the code it contains:"),
-      field("Code", input({ value: ui.signIn.code, inputmode: "numeric", autocomplete: "one-time-code", placeholder: "123456" }, (v) => { ui.signIn.code = v; })),
-      h("div", { class: "reviews-actions" }, [btn("Sign in", verify), btn("Back", () => { ui.signIn.sent = false; ui.signIn.code = ""; render(); }, "secondary")]),
-    ];
     const link = (q, text) => h("a", { href: SITE + "/" + q, target: "_blank", rel: "noopener" }, [text]);
     return [
       desc("Send your roll cage design to an approved fabricator or a scrutineer for review, or to a scrutineer for its logbook -- and keep track of every version. Fabricators and scrutineers review designs here too."),
@@ -457,9 +433,8 @@
       field("Password", input({ type: "password", value: ui.signIn.password || "", autocomplete: "current-password", onkeydown: (e) => { if (e.key === "Enter") passwordSignIn(); } }, (v) => { ui.signIn.password = v; })),
       h("div", { class: "reviews-actions" }, [
         h("button", { type: "button", class: "btn", disabled: ui.signIn.busy, onclick: passwordSignIn }, [ui.signIn.busy ? "Signing in…" : "Sign in"]),
-        h("button", { type: "button", class: "btn secondary", disabled: ui.signIn.busy, onclick: sendCode }, ["Email me a sign-in code"]),
       ]),
-      desc("No account yet? ", link("?signup", "Create one on PassTech Pro"), " (free). Forgot your password? ", link("?reset", "Set a new one"), "."),
+      desc("No account yet? ", link("?signup", "Create one on PassTech Pro"), " (see the plans). Forgot your password? ", link("?reset", "Set a new one"), "."),
     ];
   }
 
@@ -494,6 +469,12 @@
   }
   // The signed-in account, for cloud sync (sync.js): the same client and session.
   app.account = { client, session: () => ui.session, site: SITE, me: () => me() };
+  // The AI photo analysis sends it: Fabricator Pro and Club Pro get the advanced model.
+  if (app.setAuthTokenProvider) app.setAuthTokenProvider(async () => {
+    if (!sb) return null;
+    const { data } = await sb.auth.getSession();
+    return (data.session && data.session.access_token) || null;
+  });
 
   // The library's button, beside the export buttons (with what waits for this person, once signed in).
   function updateButton() {

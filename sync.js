@@ -189,12 +189,12 @@
     const f = ui.signIn, site = app.account.site;
     const link = (q, text) => h("a", { href: site + "/" + q, target: "_blank", rel: "noopener" }, [text]);
     return [
-      desc("Sign in with your PassTech Pro account to keep your rollcage library the same on every device. Cloud sync comes with Pro user ($19 a year), Fabricator Pro and Club Pro."),
+      desc("Sign in with your PassTech Pro account to keep your rollcage library the same on every device. Cloud sync comes with Pro user ($9.99 a year), Fabricator Pro and Club Pro."),
       h("label", { class: "reviews-field" }, [h("span", {}, ["Email"]), h("input", { type: "text", value: f.email, inputmode: "email", autocomplete: "email", placeholder: "you@example.com", oninput: (e) => { f.email = e.target.value; } })]),
       h("label", { class: "reviews-field" }, [h("span", {}, ["Password"]), h("input", { type: "password", value: f.password, autocomplete: "current-password",
         oninput: (e) => { f.password = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter") signIn(); } })]),
       h("div", { class: "reviews-actions" }, [btn(f.busy ? "Signing in…" : "Sign in", signIn, "", f.busy)]),
-      desc("No account yet? ", link("?signup", "Create one on PassTech Pro"), ". Forgot your password? ", link("?reset", "Set a new one"), "."),
+      desc("No account yet? ", link("?signup", "Create one on PassTech Pro"), " (see the plans). Forgot your password? ", link("?reset", "Set a new one"), "."),
     ];
   }
 
@@ -226,7 +226,7 @@
       h("h3", { class: "reviews-sub" }, ["Cloud sync"]),
     ];
     if (st && !st.canSync) {
-      out.push(desc("Your plan doesn't include cloud sync, so this device's rollcages stay here. Cloud sync comes with Pro user ($19 a year), Fabricator Pro and Club Pro: ",
+      out.push(desc("Your plan doesn't include cloud sync, so this device's rollcages stay here. Cloud sync comes with Pro user ($9.99 a year), Fabricator Pro and Club Pro: ",
         h("a", { href: app.account.site + "/", target: "_blank", rel: "noopener" }, ["see My account on PassTech Pro"]), "."));
       if (st.count) out.push(desc("What was synced before (" + plural(st.count, "item") + ") is still downloaded to this device."));
     } else if (st) {
