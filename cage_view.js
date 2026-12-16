@@ -4343,7 +4343,7 @@
           // cage past the most it holds folds on under it)
           const F = tl && tl[k].F != null ? tl[k].F : Math.abs(fr.R);
           if (spec.main) stressAnim.notify(k, n, Object.assign({}, fr, { R: F }));
-          if (stressStepHook) stressStepHook(view, fr, !!ref.past, F, !!ref.held);
+          if (stressStepHook) stressStepHook(view, fr, !!ref.past, F, !!ref.held, Object.assign({ k }, stressSeries()));
         };
         update();
       } else {
@@ -4431,6 +4431,27 @@
       vs.forEach((v) => { st[v] = postRef(v, done[v]++); });
       stressTimeline.push(st);
     }
+  }
+  // Each view's force and push at every step of the timeline (its graph):
+  // { main: [{ F, s, past }], compare: [...], FMax, sMax } -- the scales shared,
+  // so the 2 graphs read alike.
+  let seriesCache = null;
+  function stressSeries() {
+    if (seriesCache && seriesCache.v === stressTimelineV) return seriesCache.out;
+    const out = { FMax: 0, sMax: 0 };
+    ["main", "compare"].forEach((view) => {
+      const sv = stressViews[view];
+      if (!sv) return;
+      const tl = stressTimeline && stressTimeline[0] && stressTimeline[0][view] ? stressTimeline : null;
+      let m = 0;
+      out[view] = tl ? tl.map((st) => {
+        const ref = st[view], A = sv.frames[ref.a], B = sv.frames[ref.b];
+        return { F: st.F, s: A.s + (B.s - A.s) * ref.f, past: !!ref.past };
+      }) : sv.frames.map((f) => { m = Math.max(m, Math.abs(f.R)); return { F: m, s: f.s, past: false }; });
+      out[view].forEach((p) => { out.FMax = Math.max(out.FMax, p.F); out.sMax = Math.max(out.sMax, p.s); });
+    });
+    seriesCache = { v: stressTimelineV, out };
+    return out;
   }
   function setStressView(view, spec) {
     stressViews[view] = spec && spec.frames && spec.frames.length ? { frames: spec.frames, peak: spec.peak || 0 } : null;

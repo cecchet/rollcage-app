@@ -12530,6 +12530,22 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   }
   // A cage's gussets as the 3D view draws them (cage_view.js stressGeometry).
   function loadTestGussetMeshes(cage) { return (cage && cage.geo && cage.geo.gussetMeshes) || []; }
+  // A cage's tubing as the legend lists it ("current" or "kept"): each spec
+  // tested in its color, how many bars, and its gussets -- for the video.
+  function loadTestTubingLines(which) {
+    const c0 = which === "kept" ? loadTestKept : loadTestRun && loadTestRun.cage;
+    const c = c0 && Object.assign({}, c0, { sections: c0.baseSections || c0.sections });
+    if (!c || !c.sections) return [];
+    const colors = loadTestTubeColors();
+    const lines = loadTestTubeGroups(c).map((g) => {
+      const n = new Set(g.files.map((f) => (c.labels && c.labels[f]) || loadTestBarLabel(f))).size;
+      const ov = loadTestOverrides[which][g.key], tested = ov ? Object.assign({}, g.s, ov) : g.s;
+      return { color: colors.get(loadTestGroupKey(tested)) || "#9ca3af", text: loadTestSpecLabel(tested) + (ov ? " (test only)" : "") + " -- " + n + " bar" + (n > 1 ? "s" : "") };
+    });
+    const gs = loadTestGussetMeshes(c).length;
+    lines.push({ color: "#6f7b8b", text: gs ? "Gussets -- " + gs : "No gussets" });
+    return lines;
+  }
   // The legend above the load palette: each cage's tubing specs and their colors.
   function loadTestTubingLegend() {
     const colors = loadTestTubeColors();
@@ -12805,9 +12821,74 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (gave) parts.push({ text: " · ", cls: "" }, { text: "gave way at " + loadTestDaN(r.peak), cls: "over" });
     return { parts, gave };
   }
-  function syncLoadTestStep(view, fr, past, F, held) {
+  // Each view's force-deflection graph, as the animation goes: { pts: [{ F, s,
+  // past }], k (the step shown), FMax, sMax (the 2 views' common scales),
+  // limit, force, color } or null. Drawn on its view and in the video.
+  const loadTestGraphs = { main: null, compare: null };
+  // The graph in a box (x, y, w, h -- canvas px; u: the size of its text and lines).
+  function loadTestDrawGraph(ctx, x, y, w, h, g, u) {
+    if (!g || !g.pts || g.pts.length < 2) return;
+    ctx.save();
+    ctx.fillStyle = "rgba(20,23,28,0.82)";
+    ctx.fillRect(x, y, w, h);
+    const padL = 34 * u, padR = 10 * u, padT = 12 * u, padB = 22 * u;
+    const X0 = x + padL, X1 = x + w - padR, Y0 = y + h - padB, Y1 = y + padT;
+    const FMax = Math.max(1, g.FMax, g.force > 0 && g.force < 1.5 * g.FMax ? g.force : 0) * 1.05;
+    const sMax = Math.max(1, g.sMax, g.limit > 0 && g.limit < 2 * g.sMax ? g.limit : 0) * 1.08;
+    const px = (F) => X0 + (F / FMax) * (X1 - X0), py = (sv) => Y0 - (sv / sMax) * (Y0 - Y1);
+    // (the axes, and their ends' values: force across, push up)
+    ctx.strokeStyle = "#6b7480"; ctx.lineWidth = 1 * u;
+    ctx.beginPath(); ctx.moveTo(X0, Y1); ctx.lineTo(X0, Y0); ctx.lineTo(X1, Y0); ctx.stroke();
+    ctx.fillStyle = "#9aa4b2"; ctx.font = Math.round(10 * u) + "px system-ui, sans-serif";
+    ctx.textBaseline = "top"; ctx.textAlign = "right";
+    ctx.fillText(loadTestDaN(FMax / 1.05), X1, Y0 + 5 * u);
+    ctx.textAlign = "left"; ctx.fillText("0", X0 - 4 * u, Y0 + 5 * u);
+    ctx.textBaseline = "middle"; ctx.textAlign = "right";
+    ctx.fillText(Math.round(sMax / 1.08) + " mm", X0 - 4 * u, Y1 + 2 * u);
+    // (the limit, dashed red; the reference force, dashed green)
+    ctx.setLineDash([4 * u, 3 * u]);
+    if (g.limit > 0 && g.limit <= sMax) { ctx.strokeStyle = "#e5484d"; ctx.beginPath(); ctx.moveTo(X0, py(g.limit)); ctx.lineTo(X1, py(g.limit)); ctx.stroke(); }
+    if (g.force > 0 && g.force <= FMax) { ctx.strokeStyle = "#46a758"; ctx.beginPath(); ctx.moveTo(px(g.force), Y0); ctx.lineTo(px(g.force), Y1); ctx.stroke(); }
+    ctx.setLineDash([]);
+    // (the curve so far: in the cage's color, red from the step it gives way)
+    const k = Math.max(0, Math.min(g.pts.length - 1, g.k));
+    ctx.lineWidth = 2 * u; ctx.lineJoin = "round";
+    for (let i = 1; i <= k; i++) {
+      const a = g.pts[i - 1], b = g.pts[i];
+      ctx.strokeStyle = b.past && g.gave ? "#ff6b63" : g.color;
+      ctx.beginPath(); ctx.moveTo(px(a.F), py(a.s)); ctx.lineTo(px(b.F), py(b.s)); ctx.stroke();
+    }
+    const c = g.pts[k];
+    ctx.fillStyle = c.past && g.gave ? "#ff6b63" : g.color;
+    ctx.beginPath(); ctx.arc(px(c.F), py(c.s), 3.5 * u, 0, 2 * Math.PI); ctx.fill();
+    ctx.restore();
+  }
+  function syncLoadTestStep(view, fr, past, F, held, ser) {
     const info = loadTestStepInfo(view, fr, past, F, held);
     loadTestStepTexts[view] = info;
+    // (its graph, drawn on its view)
+    const run = view === "main" ? loadTestRun : loadTestKeptRun;
+    const r = run && run.result && !run.result.error ? run.result : null;
+    const css = getComputedStyle(document.documentElement);
+    loadTestGraphs[view] = info && ser && ser[view] ? { pts: ser[view], k: ser.k, FMax: ser.FMax, sMax: ser.sMax, limit: r ? r.limit : 0, force: r ? r.force : 0, gave: !!(r && (r.toFailure ? !loadTestHeldToEnd(r) : r.collapsed)),
+      color: (css.getPropertyValue(view === "main" ? "--cage-current" : "--cage-kept") || "").trim() || (view === "main" ? "#2563eb" : "#db2777") } : null;
+    {
+      const host = view === "main" ? document.getElementById("cageViewerContainer") : loadTestCompareEl;
+      let cv = host && host.querySelector(":scope > .load-test-graph");
+      if (!cv && host && loadTestGraphs[view]) { cv = el("canvas", { class: "load-test-graph" }); host.appendChild(cv); }
+      const on = !!loadTestGraphs[view] && (view !== "main" || !!document.querySelector("#cageViewerContainer .cage-viewer-badges.load-test-on"));
+      if (cv) {
+        cv.hidden = !on;
+        if (on) {
+          const dpr = window.devicePixelRatio || 1, cw = cv.clientWidth || 220, ch = cv.clientHeight || 140;
+          if (cv.width !== Math.round(cw * dpr)) cv.width = Math.round(cw * dpr);
+          if (cv.height !== Math.round(ch * dpr)) cv.height = Math.round(ch * dpr);
+          const gx = cv.getContext("2d");
+          gx.clearRect(0, 0, cv.width, cv.height);
+          loadTestDrawGraph(gx, 0, 0, cv.width, cv.height, loadTestGraphs[view], dpr);
+        }
+      }
+    }
     // (From the step it gives way: its view framed in red, flashing a moment -- style.css .load-test-failed.)
     const box = view === "main" ? document.getElementById("cageViewerContainer") : loadTestCompareEl;
     if (box) box.classList.toggle("load-test-failed", !!(info && info.gave) && (view !== "main" || !!document.querySelector("#cageViewerContainer .cage-viewer-badges.load-test-on")));
@@ -13568,7 +13649,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const css = getComputedStyle(document.documentElement);
     const colorOf = (v, d) => (css.getPropertyValue(v) || "").trim() || d;
     const curColor = colorOf("--cage-current", "#2563eb"), keptColor = colorOf("--cage-kept", "#db2777");
-    let raf = 0, endCard = false;
+    let endCard = false;
+    // (each cage's tubing, as when it starts)
+    const tubing = { main: loadTestTubingLines("current"), compare: comparing ? loadTestTubingLines("kept") : [] };
     const draw = () => {
       const cv = CV.stressCanvases();
       ctx.fillStyle = "#14171c";
@@ -13615,6 +13698,24 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             tx += ctx.measureText(p.text).width;
           });
         }
+        // (its force-deflection graph, as on screen: at the bottom right of its view)
+        if (!endCard && loadTestGraphs[view]) { const gw = 330 * k, gh = 210 * k; loadTestDrawGraph(ctx, x + w - gw - 12 * k, H - gh - 12 * k, gw, gh, loadTestGraphs[view], 1.5 * k); }
+        // (its tubing, as the legend lists it: at the bottom of its view)
+        const tl = !endCard && tubing[view];
+        if (tl && tl.length) {
+          ctx.font = Math.round(15 * k) + "px system-ui, sans-serif";
+          const lh = 22 * k, bw = Math.max(...tl.map((l) => ctx.measureText(l.text).width)) + 44 * k, bh = tl.length * lh + 12 * k, by = H - bh - 12 * k;
+          ctx.fillStyle = "rgba(20,23,28,0.75)";
+          ctx.fillRect(x + 12 * k, by, bw, bh);
+          ctx.textBaseline = "middle";
+          tl.forEach((l, i) => {
+            const ly = by + 6 * k + i * lh + lh / 2;
+            ctx.fillStyle = l.color;
+            ctx.fillRect(x + 22 * k, ly - 6 * k, 12 * k, 12 * k);
+            ctx.fillStyle = "#e7eaee";
+            ctx.fillText(l.text, x + 42 * k, ly);
+          });
+        }
         x += w;
       });
       // (at the end: the results, over the last frame)
@@ -13633,37 +13734,51 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       ctx.font = Math.round(19 * k) + "px system-ui, sans-serif";
       const step = (document.getElementById("loadTestStepLabel") || {}).textContent || "";
       ctx.fillText(step + "   ·   Frog Racing rollcage assessment tool, for illustration only", 16 * k, H + band * 0.72);
-      raf = requestAnimationFrame(draw);
     };
+    // Frame by frame: each one set (the step it shows), drawn once the 3D
+    // views have, then handed to the recorder -- a step is never skipped,
+    // however busy the page (played in real time, a busy moment froze the
+    // video and the animation jumped on meanwhile).
+    const stream = out.captureStream(0), track = stream.getVideoTracks()[0];
+    const nextPaint = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+    const frame = async () => { await nextPaint(); draw(); if (track.requestFrame) track.requestFrame(); };
     draw();
     const chunks = [];
-    const rec = new MediaRecorder(out.captureStream(30), { mimeType: mime, videoBitsPerSecond: 8000000 });
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8000000 });
     rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
     const stopped = new Promise((res) => { rec.onstop = res; });
     const wait = (ms) => new Promise((res) => setTimeout(res, ms));
     let stopNow = false;
     loadTestRecording = { stop: () => { stopNow = true; } };
     render();
+    // (the page out of reach while it records: a click there would redraw it, or change the test)
+    const status = el("span", {}, ["Recording the video…"]);
+    const veil = el("div", { class: "modal-overlay load-test-recording-veil" }, [el("div", { class: "load-dialog confirm-dialog" }, [
+      el("p", {}, [status]),
+      el("div", { class: "toolbar confirm-dialog-actions" }, [el("button", { class: "btn small", onclick: () => { stopNow = true; } }, ["Stop and save"])]),
+    ])]);
+    document.body.appendChild(veil);
+    // (held: the same frame again, ~30 a second, for ms)
+    const hold = async (ms) => { const t0 = performance.now(); while (!stopNow && performance.now() - t0 < ms) await frame(); };
     try {
       ctl("seek", 0);
       rec.start(250);
-      await wait(700);
-      ctl("play");
-      // (to the end of the push -- at most 3 minutes -- then held a moment)
-      const t0 = Date.now();
-      while (!stopNow && Date.now() - t0 < 180000) {
-        const st = CV.stressState();
-        if (!st.shown || st.t >= 1) break;
-        await wait(50);
+      await hold(700);
+      // The push, at the speed picked (about 4 s at 1x), every step in it at least once.
+      const n = Math.max(2, CV.stressState().n || 2);
+      const F = Math.max(n, Math.round((4000 / (loadTestSpeed || 1)) / (1000 / 30)));
+      for (let f = 0; f < F && !stopNow && CV.stressState().shown; f++) {
+        ctl("seek", f / (F - 1));
+        status.textContent = "Recording the video… " + Math.round(((f + 1) / F) * 100) + "%";
+        await frame();
       }
-      ctl("pause");
-      if (!stopNow) await wait(1500);
-      // (then the results, a few seconds -- longer comparing: more to read)
-      if (!stopNow) { endCard = true; await wait(comparing ? 7000 : 5000); }
+      // (held a moment at the end, then the results, a few seconds -- longer comparing: more to read)
+      await hold(1500);
+      if (!stopNow) { endCard = true; await hold(comparing ? 7000 : 5000); }
     } finally {
+      veil.remove();
       if (rec.state !== "inactive") rec.stop();
       await stopped;
-      cancelAnimationFrame(raf);
       if (CV.stressRecordSize) CV.stressRecordSize(null);
       loadTestRecording = null;
       render();

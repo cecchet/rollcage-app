@@ -680,12 +680,20 @@
         const tol = Math.max(15, B.r + 5);
         const own = new Set([B.pts[0], B.pts[B.pts.length - 1]]);
         const vs = [...new Set(B.pts.filter((v) => endVerts.has(v) && !own.has(v)))];
-        for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) {
-          const v = vs[i], w = vs[j], d = dist(v, w);
-          if (d < 1e-6 || d >= tol) continue;
-          const m = mul(add(v, w), 0.5);
-          [v, w].forEach((x) => { x[0] = m[0]; x[1] = m[1]; x[2] = m[2]; });
-        }
+        // (Each group of ends within tol of one another, a chain included, met
+        // at their mean -- not pair by pair along the tube: a hoop runs up one
+        // leg and down the other, so its mirror image's ends came in the other
+        // order, and 3 ends by a foot made one joint on one side and 2 on the other.)
+        const grp = vs.map((_, i) => i);
+        const root = (i) => (grp[i] === i ? i : (grp[i] = root(grp[i])));
+        for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) if (dist(vs[i], vs[j]) < tol) grp[root(i)] = root(j);
+        const groups = new Map();
+        vs.forEach((v, i) => { const r = root(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(v); });
+        groups.forEach((g) => {
+          if (g.length < 2) return;
+          const m = mul(g.reduce((t, v) => add(t, v), [0, 0, 0]), 1 / g.length);
+          g.forEach((x) => { x[0] = m[0]; x[1] = m[1]; x[2] = m[2]; });
+        });
         // (and the tube's own bend points that close to a joint: on it -- not a
         // stub of tube a few mm long beside it)
         B.pts.forEach((w, k) => {
