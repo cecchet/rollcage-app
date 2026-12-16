@@ -66,11 +66,17 @@
   async function client() {
     if (sb) return sb;
     sb = await app.account.client();
-    sb.auth.onAuthStateChange((event) => {
+    sb.auth.onAuthStateChange((event, sess) => {
+      // (each account's own library on this browser: see app.js, setLibraryOwner)
+      if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "INITIAL_SESSION") ownLibrary(sess);
       if (event === "SIGNED_IN" || event === "SIGNED_OUT") { ui.status = null; ui.result = null; ui.error = null; if (event === "SIGNED_IN") { setTimeout(refreshStatus, 0); soon(500); } }
       render(); refreshButton();
     });
     return sb;
+  }
+  // The library shown is the signed-in account's (or the browser's own, signed out).
+  function ownLibrary(sess) {
+    if (app.setLibraryOwner) app.setLibraryOwner(sess && sess.user ? sess.user.id : null, sess && sess.user ? sess.user.email : null);
   }
   const filePath = (id) => userId() + "/" + KIND + "/" + id + ".json";
   function baseOf() {
@@ -207,6 +213,9 @@
   async function syncOnce() {
     const c = await client();
     if (!session()) return null;
+    // (never sync another account's library, left on this browser, into this one)
+    ownLibrary(session());
+    if (app.libraryOwner && app.libraryOwner() !== userId()) return null;
     const status = await loadStatus(c);
     const write = !!status.canSync;
     const { data: all, error } = await c.from("sync_items").select("kind,item_id,name,updated_at,deleted").in("kind", [KIND, LT_KIND]);
@@ -392,7 +401,7 @@
     if (document.visibilityState === "visible" && session() && (!ui.last || Date.now() - ms(ui.last) > 60000)) soon(500);
   });
   // Signed in or out with Design reviews' dialog.
-  window.addEventListener("frog-account-change", () => { setTimeout(refreshStatus, 0); });
+  window.addEventListener("frog-account-change", () => { setTimeout(() => { ownLibrary(session()); refreshStatus(); }, 0); });
   try {
     if (Object.keys(localStorage).some((k) => /^sb-.*-auth-token$/.test(k))) client().then(() => { refreshStatus(); soon(1500); }, () => {});
   } catch (e) { /* no storage */ }

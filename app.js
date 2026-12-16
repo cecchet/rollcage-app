@@ -49,6 +49,64 @@
     // -- see LOAD_TEST_BETA); false = never.
     loadTestPart: true,
   }, window.APP_CONFIG || {});
+
+  // ---- Whose library this is (the Rollcage tool, not Digital logbooks) ----
+  // Each account signed in on this browser has its own rollcage library and load test library
+  // (their localStorage keys + ":" + its user id); signed out, it's the browser's own (the keys as
+  // they are). So signing out and in as someone else never shows the first person's rollcages, nor
+  // cloud-syncs them into the other account. Photos stay in the one picture store (by their own ids).
+  // Read from Supabase's stored session at start, then kept up to date by sync.js
+  // (RollcageApp.setLibraryOwner). The first time an account is used on this browser, what was saved
+  // here signed out can be moved into it -- asked first, as it may be someone else's.
+  const OWNED_KEYS = ["rollcage_inspections_v1", "rollcage-app-custom-load-tests", "rollcage-app-load-test-simulations", "rollcage-app-load-test-sections"];
+  let libraryOwner = null;
+  const ownKey = (k) => (libraryOwner && OWNED_KEYS.includes(k) ? k + ":" + libraryOwner : k);
+  function storedSignIn() {
+    try {
+      for (const k of Object.keys(localStorage)) {
+        if (!/^sb-.*-auth-token$/.test(k)) continue;
+        const v = JSON.parse(localStorage.getItem(k));
+        const u = v && (v.user || (v.currentSession && v.currentSession.user));
+        if (u && u.id) return { id: String(u.id), email: u.email || null };
+      }
+    } catch (e) { /* storage blocked */ }
+    return null;
+  }
+  function readJson(k, def) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? def : v; } catch (e) { return def; } }
+  // The first time an account is used here: the browser's own library can move into it.
+  function claimLibrary(id, email) {
+    const flag = "rollcage-app-library-claimed:" + id;
+    try { if (localStorage.getItem(flag)) return; } catch (e) { return; }
+    const [lib, tests] = [readJson(OWNED_KEYS[0], {}), readJson(OWNED_KEYS[1], [])];
+    const n = Object.keys(lib || {}).length, t = Array.isArray(tests) ? tests.length : 0;
+    if (n || t) {
+      const what = [n ? n + " saved rollcage" + (n === 1 ? "" : "s") : "", t ? t + " load test" + (t === 1 ? "" : "s") + " of your own" : ""].filter(Boolean).join(" and ");
+      if (window.confirm("This browser has " + what + " saved while not signed in.\n\nMove " + (n + t === 1 ? "it" : "them") + " into " + (email || "this account") + "?\n\n"
+        + "OK: " + (n + t === 1 ? "it becomes" : "they become") + " this account's (and cloud synced with a Pro plan).\nCancel: " + (n + t === 1 ? "it stays" : "they stay") + " on this browser for when no one is signed in.")) {
+        OWNED_KEYS.forEach((k) => {
+          const dev = localStorage.getItem(k);
+          if (dev == null) return;
+          const own = k + ":" + id, had = localStorage.getItem(own);
+          let v = dev;
+          if (had != null && k === OWNED_KEYS[0]) v = JSON.stringify(Object.assign({}, readJson(k, {}), readJson(own, {})));
+          else if (had != null && k === OWNED_KEYS[1]) { const mine = readJson(own, []); v = JSON.stringify(mine.concat(readJson(k, []).filter((x) => !mine.some((y) => y.id === x.id)))); }
+          else if (had != null) v = had;
+          try { localStorage.setItem(own, v); localStorage.removeItem(k); } catch (e) { /* storage full: left where it was */ }
+        });
+      }
+    }
+    try {
+      // (a new library for this account here: cloud sync compares everything afresh, so nothing
+      // online counts as "deleted on this browser" -- sync.js's BASE_KEY and LT_BASE_KEY)
+      localStorage.removeItem("rollcage_sync_base_v1:" + id);
+      localStorage.removeItem("rollcage_sync_load_tests_base_v1:" + id);
+      localStorage.setItem(flag, "1");
+    } catch (e) { /* storage blocked */ }
+  }
+  if (!CFG.logbook) {
+    const s = storedSignIn();
+    if (s) { libraryOwner = s.id; claimLibrary(s.id, s.email); }
+  }
   const NOUN = CFG.noun;
   const NOUN_CAP = NOUN.charAt(0).toUpperCase() + NOUN.slice(1);
   // Photo uploads are disabled everywhere for now, to be reintroduced later
@@ -94,7 +152,7 @@
 
   function loadAll() {
     try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+      return JSON.parse(localStorage.getItem(ownKey(STORAGE_KEY))) || {};
     } catch (e) {
       return {};
     }
@@ -120,7 +178,7 @@
       events: state.events,
       updatedAt: new Date().toISOString(),
     };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    localStorage.setItem(ownKey(STORAGE_KEY), JSON.stringify(all));
     libraryChanged();
   }
 
@@ -1766,7 +1824,7 @@
     const all = loadAll();
     if (all[sessionId]) {
       all[sessionId] = { ...all[sessionId], vehicle: { ...all[sessionId].vehicle, name }, updatedAt: new Date().toISOString() };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+      localStorage.setItem(ownKey(STORAGE_KEY), JSON.stringify(all));
       libraryChanged();
     }
     if (sessionId === state.sessionId) state.vehicle = { ...state.vehicle, name };
@@ -1916,7 +1974,7 @@
     saveLocal: (record) => {
       const all = loadAll();
       all[record.sessionId] = Object.assign({}, record, { updatedAt: new Date().toISOString() });
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+      localStorage.setItem(ownKey(STORAGE_KEY), JSON.stringify(all));
       libraryChanged();
       if (record.sessionId === state.sessionId && !state.dirty) loadSession(record.sessionId);
       else render();
@@ -2034,6 +2092,14 @@
     syncList: () => Object.values(loadAll()).map((s) => ({ id: s.sessionId, name: (s.vehicle && s.vehicle.name) || "", updatedAt: s.updatedAt || "" })),
     getThumb: (sessionId) => getPictureRecord(sessionThumbId(sessionId)).catch(() => null),
     putThumb: (sessionId, record) => { delete pictureImageCache[sessionThumbId(sessionId)]; return putPictureRecord(sessionThumbId(sessionId), record).catch(() => {}); },
+    // Whose library is shown (sync.js, on signing in and out): the account's user id, or null.
+    libraryOwner: () => libraryOwner,
+    setLibraryOwner: (id, email) => {
+      if (CFG.logbook || (id || null) === libraryOwner) return;
+      libraryOwner = id || null;
+      if (id) claimLibrary(id, email);
+      render();
+    },
     loadTestsData: () => loadTestSyncData(),
     setLoadTestsData: (doc) => loadTestSyncApply(doc),
     syncDelete: (sessionId) => {
@@ -2250,7 +2316,7 @@
       };
       Promise.all(Object.keys(newIds).map((oldId) => putPictureRecord(newIds[oldId], images[oldId]))).then(() => {
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+          localStorage.setItem(ownKey(STORAGE_KEY), JSON.stringify(all));
         } catch (e) {
           Object.values(newIds).forEach((id) => deletePictureRecord(id));
           return reject(new Error("Couldn't save the imported " + NOUN + " (browser storage is full)."));
@@ -2680,7 +2746,7 @@
     if (!confirmed && !confirm('Delete "' + name + '"? This removes it from your saved ' + NOUN + 's and can\'t be undone.')) return;
     const all = loadAll();
     delete all[sessionId];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    localStorage.setItem(ownKey(STORAGE_KEY), JSON.stringify(all));
     libraryChanged();
     deletePictureRecord(sessionThumbId(sessionId));
     // Its photos too (each saved rollcage has its own copies -- see
@@ -11912,10 +11978,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // (presets: [id, label, rx, ry] -- see loadTestCustomAngles)
   const LOAD_TEST_FROMS = [["top", "The top", 0, 0], ["bottom", "The bottom", 180, 0], ["front", "The front", 0, -90], ["rear", "The rear", 0, 90], ["left", "The left", 90, 0], ["right", "The right", -90, 0]];
   function loadTestStored(key, def) {
-    try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? def : v; } catch (e) { return def; }
+    try { const v = JSON.parse(localStorage.getItem(ownKey(key))); return v == null ? def : v; } catch (e) { return def; }
   }
   function loadTestStore(key, v) {
-    try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ }
+    try { localStorage.setItem(ownKey(key), JSON.stringify(v)); } catch (e) { /* storage full or blocked */ }
     // (the test library, the simulations or the sections changed: cloud sync, sync.js, takes it from there)
     if (LOAD_TEST_SYNCED_KEYS.includes(key) && !loadTestSyncApplying) window.dispatchEvent(new Event("rollcage-load-tests-change"));
   }
