@@ -4506,7 +4506,9 @@
   // For recording a test's push to a video (app.js): the views' canvases (the
   // kept cage's while it's shown) and where the animation is.
   function stressCanvases() {
-    return { main: renderer ? renderer.domElement : null, compare: compare && compare.w && compare.h ? compare.renderer.domElement : null };
+    // (compareCut: the share of the kept cage's full view cut off its top -- see renderCompare)
+    return { main: renderer ? renderer.domElement : null, compare: compare && compare.w && compare.h ? compare.renderer.domElement : null,
+      compareCut: compare && compare.fullH ? (compare.cut || 0) / compare.fullH : 0 };
   }
   // While recording: the views drawn at more pixels (their height at least
   // `height`), so a small view still makes a sharp video; null: as they were.

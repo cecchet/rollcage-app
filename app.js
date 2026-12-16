@@ -12912,6 +12912,11 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     node.innerHTML = "";
     if (info) info.parts.forEach((p) => node.appendChild(el("span", p.cls ? { class: "load-test-step-" + p.cls } : {}, [p.text])));
     node.hidden = !info;
+    // (its graph just under them, on the left: clear of the cage in the middle)
+    const host = view === "main" ? document.getElementById("cageViewerContainer") : loadTestCompareEl;
+    const cv = host && host.querySelector(":scope > .load-test-graph");
+    const above = view === "main" ? host && host.querySelector(".cage-viewer-badges") : node;
+    if (cv && above && !cv.hidden) cv.style.top = Math.round(above.getBoundingClientRect().bottom - host.getBoundingClientRect().top + 6) + "px";
   }
   if (window.CageView && window.CageView.onStressStep) window.CageView.onStressStep(syncLoadTestStep);
   function syncLoadTestViewer(on, text, over) {
@@ -13639,8 +13644,11 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const testName = loadTestShownName();
     // Size: each view `want` px high at most, side by side, a caption band under them; even sizes (H.264).
     const H = Math.min(want, cv0.main.height);
-    const wOf = (c) => Math.round((c.width / c.height) * H);
-    const W = wOf(cv0.main) + (comparing ? wOf(cv0.compare) : 0);
+    // (the kept cage's view is its full view's lower part -- its top cut off
+    // under the main view's text: drawn at that part's place in a column of
+    // the full view's size, its cage at the same scale as the current one's)
+    const wOf = (c, cut) => Math.round((c.width / c.height) * H * (1 - (cut || 0)));
+    const W = wOf(cv0.main) + (comparing ? wOf(cv0.compare, cv0.compareCut) : 0);
     // (the text sized for the frame: by its height, or its width when wide)
     const k = Math.max(H / 720, W / 1920), band = Math.round(64 * k);
     out.width = W + (W % 2); out.height = H + band + ((H + band) % 2);
@@ -13660,9 +13668,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       let x = 0;
       const cols = [];
       views.forEach(([c, name, color, view]) => {
-        const w = Math.round((c.width / c.height) * H);
+        const cut = view === "compare" ? cv.compareCut || 0 : 0;
+        const w = wOf(c, cut);
         cols.push({ x, w });
-        if (c.width && c.height) ctx.drawImage(c, x, 0, w, H);
+        if (c.width && c.height) ctx.drawImage(c, x, H * cut, w, H * (1 - cut));
         // (given way: framed in red, as on screen)
         const gaveV = !endCard && loadTestStepTexts[view] && loadTestStepTexts[view].gave;
         if (gaveV) {
@@ -13698,8 +13707,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
             tx += ctx.measureText(p.text).width;
           });
         }
-        // (its force-deflection graph, as on screen: at the bottom right of its view)
-        if (!endCard && loadTestGraphs[view]) { const gw = 330 * k, gh = 210 * k; loadTestDrawGraph(ctx, x + w - gw - 12 * k, H - gh - 12 * k, gw, gh, loadTestGraphs[view], 1.5 * k); }
+        // (its force-deflection graph, as on screen)
+        // (top left, under its numbers: clear of the cage, in the middle)
+        // (at most 30% of its view's width, so a wide short view's cage stays clear)
+        if (!endCard && loadTestGraphs[view]) { const gw = Math.min(270 * k, 0.3 * w), gh = gw * 0.63; loadTestDrawGraph(ctx, x + 12 * k, (comparing ? 96 : 52) * k, gw, gh, loadTestGraphs[view], 1.25 * k * (gw / (270 * k))); }
         // (its tubing, as the legend lists it: at the bottom of its view)
         const tl = !endCard && tubing[view];
         if (tl && tl.length) {
@@ -13773,12 +13784,16 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         await frame();
       }
       // (held a moment at the end, then the results, a few seconds -- longer comparing: more to read)
+      status.textContent = "Recording the video… the results";
       await hold(1500);
       if (!stopNow) { endCard = true; await hold(comparing ? 7000 : 5000); }
     } finally {
-      veil.remove();
+      // (the file put together: a while for a long one -- not stuck)
+      status.textContent = "Saving the video file… this can take a little while.";
+      veil.querySelectorAll("button").forEach((b) => { b.disabled = true; });
       if (rec.state !== "inactive") rec.stop();
       await stopped;
+      veil.remove();
       if (CV.stressRecordSize) CV.stressRecordSize(null);
       loadTestRecording = null;
       render();
