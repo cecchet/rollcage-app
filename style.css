@@ -1547,3 +1547,4 @@ img.gusset-loc-shot { cursor: zoom-in; }
 .load-test-fia-art { font-size: 0.85em; white-space: nowrap; }
 .load-test-fia-art a { color: var(--accent); }
 .load-test-fia-ref { margin: 4px 0 8px; }
+.footer-affiliate[hidden] { display: none; }

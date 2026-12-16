@@ -2034,6 +2034,8 @@
     syncList: () => Object.values(loadAll()).map((s) => ({ id: s.sessionId, name: (s.vehicle && s.vehicle.name) || "", updatedAt: s.updatedAt || "" })),
     getThumb: (sessionId) => getPictureRecord(sessionThumbId(sessionId)).catch(() => null),
     putThumb: (sessionId, record) => { delete pictureImageCache[sessionThumbId(sessionId)]; return putPictureRecord(sessionThumbId(sessionId), record).catch(() => {}); },
+    loadTestsData: () => loadTestSyncData(),
+    setLoadTestsData: (doc) => loadTestSyncApply(doc),
     syncDelete: (sessionId) => {
       if (sessionId === state.sessionId && state.dirty) return false;
       deleteSavedRollcage(sessionId, true);
@@ -11912,7 +11914,34 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   function loadTestStored(key, def) {
     try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? def : v; } catch (e) { return def; }
   }
-  function loadTestStore(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } }
+  function loadTestStore(key, v) {
+    try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ }
+    // (the test library, the simulations or the sections changed: cloud sync, sync.js, takes it from there)
+    if (LOAD_TEST_SYNCED_KEYS.includes(key) && !loadTestSyncApplying) window.dispatchEvent(new Event("rollcage-load-tests-change"));
+  }
+  // Cloud sync (sync.js, Fabricator Pro and Club Pro): the user's tests, simulations and sections
+  // as one document, and putting one back (a merge made by sync.js). The active simulation stays this device's.
+  const LOAD_TEST_SYNCED_KEYS = ["rollcage-app-custom-load-tests", "rollcage-app-load-test-simulations", "rollcage-app-load-test-sections"];
+  let loadTestSyncApplying = false;
+  function loadTestSyncData() {
+    const sims = loadTestStored(LOAD_TEST_SIMS_KEY, null);
+    const sections = loadTestStored(LOAD_TEST_SECTIONS_KEY, []);
+    return { tests: loadTestCustomTests(), sims: sims && Array.isArray(sims.list) ? sims.list : [],
+      sections: Array.isArray(sections) ? sections.filter((x) => typeof x === "string" && x) : [] };
+  }
+  function loadTestSyncApply(doc) {
+    loadTestSyncApplying = true;
+    try {
+      loadTestStore(LOAD_TEST_CUSTOM_KEY, doc.tests || []);
+      loadTestStore(LOAD_TEST_SECTIONS_KEY, doc.sections || []);
+      if (doc.sims && doc.sims.length) {
+        const was = loadTestStored(LOAD_TEST_SIMS_KEY, null) || {};
+        const active = doc.sims.some((x) => x.id === was.active) ? was.active : doc.sims[0].id;
+        loadTestStore(LOAD_TEST_SIMS_KEY, { active, allAdded: true, list: doc.sims });
+      }
+    } finally { loadTestSyncApplying = false; }
+    render();
+  }
   function loadTestCustomTests() { const l = loadTestStored(LOAD_TEST_CUSTOM_KEY, []); return Array.isArray(l) ? l : []; }
   function loadTestDefaultCustom() {
     return { file: null, fileLabel: "", point: null, rx: 0, ry: 0, rz: 0, plate: "fia", plateW: 450, plateH: 250, forceMode: "weight", factor: 3.5, daN: 5000 };

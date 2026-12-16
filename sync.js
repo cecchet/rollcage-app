@@ -14,6 +14,12 @@
 //   - only online: downloaded -- unless it was deleted here since (then deleted online, if
 //     unchanged online since).
 // Without a Pro plan (a plan that ended), it only downloads: what was synced stays readable.
+//
+// With Fabricator Pro or Club Pro, the load test library goes along too (kind "load_tests", one
+// file): the user's own tests, simulations and the library's sections. Each device remembers the
+// copy both last agreed on (LT_BASE_KEY); a merge takes, per test, simulation or section, the side
+// that changed it since (changed on both: this device's), so adding a test on one device and a
+// simulation on another keeps both.
 (function () {
   if ((window.APP_CONFIG || {}).logbook) return;
   const app = window.RollcageApp;
@@ -22,8 +28,13 @@
   const KIND = "rollcage";
   const BASE_KEY = "rollcage_sync_base_v1:";
   const ON_KEY = "rollcage_sync_on_v1";
+  const LT_KIND = "load_tests";
+  const LT_ID = "library";
+  const LT_BASE_KEY = "rollcage_sync_load_tests_base_v1:";
+  const LT_PLANS = ["fabricator_pro", "organization"];
 
   const PLAN_NAME = { free: "Free", pro_user: "Pro user", fabricator_pro: "Fabricator Pro", organization: "Club Pro" };
+  const canSyncLoadTests = () => !!(ui.status && ui.status.canSync && LT_PLANS.includes(ui.status.plan));
   const planName = () => (ui.status ? PLAN_NAME[ui.status.plan] || ui.status.plan : "…");
   const ui = { open: false, running: false, again: false, status: null, last: null, error: null, result: null,
     signIn: { email: "", password: "", busy: false } };
@@ -112,14 +123,95 @@
     await c.storage.from(BUCKET).remove([filePath(id)]);
   }
 
+  // ---- The load test library (Fabricator Pro, Club Pro) ----
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function ltBase() {
+    try { return JSON.parse(localStorage.getItem(LT_BASE_KEY + userId())) || null; } catch (e) { return null; }
+  }
+  function saveLtBase(b) {
+    try { localStorage.setItem(LT_BASE_KEY + userId(), JSON.stringify(b)); } catch (e) { /* storage full: it merges with less to go on */ }
+  }
+  const emptyLt = () => ({ tests: [], sims: [], sections: [] });
+  // One list, merged: entries by key; each from the side that changed it since the base (both: mine).
+  // Order: theirs, then mine that are new.
+  function mergeList(base, mine, theirs, key) {
+    const B = new Map((base || []).map((x) => [key(x), x])), M = new Map(mine.map((x) => [key(x), x])), T = new Map(theirs.map((x) => [key(x), x]));
+    const pick = (k) => {
+      const b = B.get(k), m = M.get(k), t = T.get(k);
+      if (same(m, t)) return m;
+      if (same(m, b)) return t; // (changed or deleted there)
+      if (same(t, b)) return m; // (changed or deleted here)
+      return m !== undefined ? m : t; // (both: this device's; deleted here, changed there: kept)
+    };
+    const keys = [...T.keys(), ...[...M.keys()].filter((k) => !T.has(k))];
+    return keys.map(pick).filter((x) => x !== undefined);
+  }
+  // First sync on a device (no base): tests and simulations that are the same as online but with
+  // their own ids (the same file imported on both; the simulations every device starts with) count once.
+  function dedupeFirst(mine, theirs) {
+    const ids = {};
+    const tests = mine.tests.filter((t) => {
+      const twin = theirs.tests.find((r) => r.id !== t.id && r.name === t.name && same(r.custom, t.custom));
+      if (twin) { ids["custom:" + t.id] = "custom:" + twin.id; return false; }
+      return true;
+    });
+    const fix = (sim) => (sim.tests ? Object.assign({}, sim, { tests: sim.tests.map((id) => ids[id] || id) }) : sim);
+    const sims = mine.sims.map(fix).filter((s) => !theirs.sims.some((r) => r.id !== s.id && r.name === s.name && !!r.all === !!s.all && same(r.tests || null, s.tests || null)));
+    return { tests, sims, sections: mine.sections };
+  }
+  async function syncLoadTests(c, write, row) {
+    const mine = app.loadTestsData();
+    const base = ltBase();
+    let theirs = null;
+    if (row && !row.deleted) {
+      if (base && ms(base.at) === ms(row.updated_at)) theirs = base.doc;
+      else {
+        const { data: blob, error } = await c.storage.from(BUCKET).download(userId() + "/" + LT_KIND + "/" + LT_ID + ".json");
+        if (error) throw new Error("Couldn't download your load test library: " + error.message);
+        theirs = Object.assign(emptyLt(), JSON.parse(await blob.text()));
+      }
+    }
+    if (!theirs) {
+      // (nothing online yet: this device's goes up, if there's anything)
+      if (!write || (!mine.tests.length && !mine.sections.length && !mine.sims.length)) return null;
+      await uploadLt(c, mine, row);
+      return "up";
+    }
+    const local = base ? mine : dedupeFirst(mine, theirs);
+    const b = base ? base.doc : emptyLt();
+    const merged = {
+      tests: mergeList(b.tests, local.tests, theirs.tests, (t) => t.id),
+      sims: mergeList(b.sims, local.sims, theirs.sims, (x) => x.id),
+      sections: mergeList(b.sections, local.sections, theirs.sections, (x) => x),
+    };
+    let result = null;
+    if (!same(merged, mine)) { app.setLoadTestsData(merged); result = "down"; }
+    if (!same(merged, theirs)) {
+      if (write) { await uploadLt(c, merged, row); result = result ? "both" : "up"; }
+      else saveLtBase({ at: row.updated_at, doc: theirs }); // (read only: what's changed here stays a change of this device's)
+    } else saveLtBase({ at: row.updated_at, doc: merged });
+    return result;
+  }
+  async function uploadLt(c, doc, row) {
+    // (always later than the copy it replaces: the time is how devices tell copies apart)
+    const text = JSON.stringify(doc), at = new Date(Math.max(Date.now(), ms(row && row.updated_at) + 1)).toISOString();
+    const up = await c.storage.from(BUCKET).upload(userId() + "/" + LT_KIND + "/" + LT_ID + ".json", new Blob([text], { type: "application/json" }), { upsert: true, contentType: "application/json" });
+    if (up.error) throw new Error("Couldn't upload your load test library: " + up.error.message);
+    const { error } = await c.from("sync_items").upsert({ owner: userId(), kind: LT_KIND, item_id: LT_ID, name: "Load test library",
+      updated_at: at, deleted: false, size: text.length }, { onConflict: "owner,kind,item_id" });
+    if (error) throw new Error(/row-level security/i.test(error.message) ? "Your account is full, or its plan no longer includes syncing the load test library." : error.message);
+    saveLtBase({ at, doc });
+  }
+
   // One pass: see the top of this file.
   async function syncOnce() {
     const c = await client();
     if (!session()) return null;
     const status = await loadStatus(c);
     const write = !!status.canSync;
-    const { data: rows, error } = await c.from("sync_items").select("item_id,name,updated_at,deleted").eq("kind", KIND);
+    const { data: all, error } = await c.from("sync_items").select("kind,item_id,name,updated_at,deleted").in("kind", [KIND, LT_KIND]);
     if (error) throw new Error(error.message);
+    const rows = all.filter((r) => r.kind === KIND);
     const remote = new Map(rows.map((r) => [r.item_id, r]));
     const local = new Map(app.syncList().map((s) => [s.id, s]));
     const base = baseOf();
@@ -142,7 +234,10 @@
       } else delete base[id];
       saveBase(base);
     }
-    if (done.up || done.deletedOnline) await loadStatus(c).catch(() => {});
+    // The load test library: with Fabricator Pro or Club Pro (else only downloaded, if it was synced before).
+    const ltRow = all.find((r) => r.kind === LT_KIND && r.item_id === LT_ID);
+    if (app.loadTestsData && (ltRow || canSyncLoadTests())) done.loadTests = await syncLoadTests(c, write && canSyncLoadTests(), ltRow);
+    if (done.up || done.deletedOnline || done.loadTests === "up" || done.loadTests === "both") await loadStatus(c).catch(() => {});
     return done;
   }
   // Runs a pass now (or right after the one running).
@@ -212,6 +307,7 @@
     if (r.down) parts.push(plural(r.down, "rollcage") + " downloaded");
     if (r.deletedHere) parts.push(plural(r.deletedHere, "rollcage") + " deleted here (deleted on another device)");
     if (r.deletedOnline) parts.push(plural(r.deletedOnline, "rollcage") + " deleted online (deleted here)");
+    if (r.loadTests) parts.push("load test library " + (r.loadTests === "up" ? "uploaded" : r.loadTests === "down" ? "updated here" : "merged"));
     if (r.kept) parts.push(plural(r.kept, "rollcage") + " deleted on another device but open here with unsaved changes: kept");
     return parts.length ? parts.join("; ") + "." : "Everything was already in sync.";
   }
@@ -232,6 +328,9 @@
       if (st.count) out.push(desc("What was synced before (" + plural(st.count, "item") + ") is still downloaded to this device."));
     } else if (st) {
       out.push(desc("Your rollcage library is kept the same on every device you sign in on: saving, renaming or deleting a rollcage here does the same everywhere, photos included. A rollcage changed on two devices keeps the newest change."));
+      out.push(desc(canSyncLoadTests()
+        ? "Your load test library goes along too: your own tests, simulations and the library's sections."
+        : "With Fabricator Pro or Club Pro, your load test library (your own tests and simulations) is synced too."));
       out.push(desc("Online: " + plural(st.count, "item") + ", " + mb(st.bytes) + " of " + mb(st.quotaBytes) + "."));
     }
     out.push(h("p", { class: "reviews-desc" }, [
@@ -265,6 +364,9 @@
   let headerButton = null;
   function refreshButton() {
     if (app.refreshLibrary) app.refreshLibrary();
+    // ("Provided for free" and the TireRack link: for Free and signed out only)
+    const aff = document.querySelector(".footer-affiliate");
+    if (aff) aff.hidden = !!(session() && ui.status && ui.status.plan && ui.status.plan !== "free");
     const holder = document.getElementById("headerHelpLinks");
     if (!holder) return;
     if (!headerButton) {
@@ -284,6 +386,7 @@
 
   // When: on start (already signed in), a while after each change, back online, back to the tab.
   window.addEventListener("rollcage-library-change", () => soon(4000));
+  window.addEventListener("rollcage-load-tests-change", () => { if (canSyncLoadTests()) soon(4000); });
   window.addEventListener("online", () => soon(1000));
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && session() && (!ui.last || Date.now() - ms(ui.last) > 60000)) soon(500);
