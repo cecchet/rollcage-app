@@ -1774,7 +1774,13 @@
   // localStorage, since even a small JPEG per rollcage adds up there.
   function sessionThumbId(sessionId) { return "thumb_" + sessionId; }
   function saveSessionThumbnail(sessionId) {
-    const shot = window.CageView && window.CageView.snapshot ? window.CageView.snapshot(360) : null;
+    if (!window.CageView || !window.CageView.snapshot) return;
+    // (In Part 9: the cage itself, not the load test drawn in its place -- a
+    // simulation running redraws it, the library open or not -- then the test back.)
+    const hadTest = loadTestShown;
+    if (hadTest) { window.CageView.showStress(null); loadTestShown = false; applyCageModel(); }
+    const shot = window.CageView.snapshot(360);
+    if (hadTest) syncLoadTest();
     if (!shot) return;
     const id = sessionThumbId(sessionId);
     delete pictureImageCache[id];
@@ -12844,7 +12850,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     ctx.fillText(loadTestDaN(FMax / 1.05), X1, Y0 + 5 * u);
     ctx.textAlign = "left"; ctx.fillText("0", X0 - 4 * u, Y0 + 5 * u);
     ctx.textBaseline = "middle"; ctx.textAlign = "right";
-    ctx.fillText(Math.round(sMax / 1.08) + " mm", X0 - 4 * u, Y1 + 2 * u);
+    // (its value, then "mm" under it: 3 digits and the unit didn't fit beside the axis)
+    ctx.fillText(String(Math.round(sMax / 1.08)), X0 - 4 * u, Y1 + 2 * u);
+    ctx.fillText("mm", X0 - 4 * u, Y1 + 14 * u);
     // (the limit, dashed red; the reference force, dashed green)
     ctx.setLineDash([4 * u, 3 * u]);
     if (g.limit > 0 && g.limit <= sMax) { ctx.strokeStyle = "#e5484d"; ctx.beginPath(); ctx.moveTo(X0, py(g.limit)); ctx.lineTo(X1, py(g.limit)); ctx.stroke(); }
