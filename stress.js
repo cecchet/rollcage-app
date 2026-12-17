@@ -557,9 +557,26 @@
           let k0 = 0;
           for (let j = 1; j < k; j++) if (closestOnBar(B, dense[j]).d < closestOnBar(B, dense[k0]).d) k0 = j;
           const run = (k - k0) * 10;
-          if (run > Math.max(60, 1.6 * (A.r + B.r)) && (!best || run > best.run)) best = { run, k };
+          if (run > Math.max(60, 1.6 * (A.r + B.r)) && (!best || run > best.run)) best = { run, k, k0 };
         });
         if (!best || best.k >= dense.length - 3) return;
+        // (A halo's front pillar meets the halo's side at a shallow angle, but
+        // it's welded on just there, where the model has it: it ends where its
+        // axis crosses the halo's -- not cut back, then moved along the halo
+        // to the roof bar's joint on its bend.)
+        if (/^Halo pillar /.test(A.file || "")) {
+          if (best.k0 > 0) {
+            const cut = best.k0;
+            const rest = pts.filter((p) => {
+              let acc = 0;
+              for (let i = 1; i < pts.length; i++) { acc += dist(pts[i - 1], pts[i]); if (pts[i] === p) return acc > cut * 10; }
+              return false;
+            });
+            const kept2 = [dense[cut]].concat(rest);
+            A.pts = side ? kept2.reverse() : kept2;
+          }
+          return;
+        }
         // (Only where another tube joins there too -- the A-pillar
         // reinforcement leaving the pillar at the windshield bar. Leaving a
         // leg where nothing else does, it keeps its own end: down with the
