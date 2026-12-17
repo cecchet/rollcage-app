@@ -53,7 +53,9 @@ export default async function (a) {
   await a.eval(loadTemplate("CTTC roll cage B1"));
   await a.eval(pickPart(9));
   // (its tests run for it once it's loaded -- or run here)
-  await a.eval(`${wait(1500)} if (![...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Run them again')) { ${pickFia} ${click("/^▶ Run the simulation/")} } ${untilRun}`);
+  // (already running by itself -- Stop shows -- it's waited for)
+  await a.eval(`${wait(1500)} const has = (t) => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === t);
+    if (!has('Run them again') && !has('Stop')) { ${pickFia} ${click("/^▶ Run the simulation/")} } ${untilRun}`);
   // All the tests run (both cages), then one picked: the front hoop's top corner, compared, half way and at the end.
   await a.eval(`window.scrollTo(0, 0); ${wait(300)}`);
   await a.shot("53-part9-all");

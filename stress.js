@@ -2180,16 +2180,22 @@
     const aPillarElems = (sideLeft) => {
       const c0 = frontCorner(sideLeft);
       if (c0 == null) return [];
-      const runLength = (run) => run.reduce((t, e) => t + dist(nodes[e.n1], nodes[e.n2]), 0);
+      // (how far it goes down: a run of short level steps along a halo's bend
+      // -- a junction's nodes may be level -- isn't a pillar, however long)
+      const runDrop = (run) => {
+        if (!run.length) return 0;
+        const zs = run.flatMap((e) => [nodes[e.n1][2], nodes[e.n2][2]]);
+        return Math.max(...zs) - Math.min(...zs);
+      };
       let run = aPillarFrom(c0);
       // (A halo's top corner is its bend, ahead of the pillar: the pillar walked
       // from where it's welded onto the halo's side instead -- the nearest
       // node at the roof's height, on this side, with a pillar down from it.)
-      if (runLength(run) < 150) {
+      if (runDrop(run) < 150) {
         const out = (n) => (sideLeft ? yMid - nodes[n][1] : nodes[n][1] - yMid);
         const pool = (frontHoopNodes.length ? frontHoopNodes : live).filter((n) => n !== c0 && out(n) > 0 && nodes[n][2] >= nodes[c0][2] - 150)
           .sort((a, b) => dist(nodes[a], nodes[c0]) - dist(nodes[b], nodes[c0]));
-        for (const n of pool) { const r = aPillarFrom(n); if (runLength(r) >= 150) { run = r; break; } }
+        for (const n of pool) { const r = aPillarFrom(n); if (runDrop(r) >= 150) { run = r; break; } }
       }
       return run;
     };
