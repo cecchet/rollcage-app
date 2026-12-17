@@ -3666,6 +3666,7 @@
         // How roll cages are designed and built: the FIA Article 253 tutorial
         // video, played in the app's player (or on YouTube with a modified click).
         el("div", { class: "load-dialog-header-actions" }, [
+          ...(templatesOnly || pick ? [] : libraryExtraButtonEls(true)),
           el("a", {
             class: "header-video-link", href: "https://youtu.be/" + FIA_TUTORIAL_VIDEO, target: "_blank", rel: "noopener",
             title: "FIA Article 253 Rollcages Tutorial video", "aria-label": "FIA Article 253 Rollcages Tutorial video",
@@ -3746,8 +3747,9 @@
   let libraryCurrentShot = null;
   const libraryExtraButtons = []; // see addLibraryButton
   let libraryNote = null; // see setLibraryNote
-  function libraryExtraButtonEls() {
-    return libraryExtraButtons.map((get) => get()).filter(Boolean)
+  // inHeader: the ones marked header (the account) go in the dialog's header, the rest with the actions.
+  function libraryExtraButtonEls(inHeader) {
+    return libraryExtraButtons.map((get) => get()).filter((b) => b && !b.header === !inHeader)
       .map((b) => el("button", { class: "btn small secondary", title: b.title || "", onclick: b.onclick }, [b.label]));
   }
   function editingSomething() {
@@ -10043,7 +10045,10 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     ["left", "right"].forEach((side) => {
       const cap = side === "left" ? "Left" : "Right";
       const topMM = dist(WINDSHIELD_DIST_ID, "top_" + side), bottomMM = dist(WINDSHIELD_DIST_ID, "bottom_" + side);
-      if (over(WINDSHIELD_DIST_ID, "top_" + side)) ["253-15 " + cap + ".stl", "253-15 " + side + " upper.stl"].forEach((file) => out.push({ file, end: "top", move: "alongPillar", side, mm: topMM }));
+      // (a halo cage: its top on the front pillar, just below the halo -- the
+      // lateral's roof corner it's modeled to isn't there)
+      if (getAnswer("main_structure_layout").value === "halo") ["253-15 " + cap + ".stl", "253-15 " + side + " upper.stl"].forEach((file) => out.push({ file, end: "top", move: "haloPillar", side }));
+      else if (over(WINDSHIELD_DIST_ID, "top_" + side)) ["253-15 " + cap + ".stl", "253-15 " + side + " upper.stl"].forEach((file) => out.push({ file, end: "top", move: "alongPillar", side, mm: topMM }));
       if (over(WINDSHIELD_DIST_ID, "bottom_" + side)) ["253-15 " + cap + ".stl", "253-15 " + side + " lower.stl"].forEach((file) => out.push({ file, end: "bottom", move: "alongPillar", side, mm: bottomMM }));
     });
     // 253-14 (front corners back to a peak on the main hoop's top) and
@@ -13792,7 +13797,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
         await frame();
       }
       // (held a moment at the end, then the results, a few seconds -- longer comparing: more to read)
-      status.textContent = "Recording the video… the results";
+      status.textContent = "Recording the video… Generating test result screen";
       await hold(1500);
       if (!stopNow) { endCard = true; await hold(comparing ? 7000 : 5000); }
     } finally {

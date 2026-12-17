@@ -180,7 +180,7 @@
   // in style.css).
   // Bumped by tools/choice-images.mjs each time it redraws the pictures, so
   // browsers fetch the new ones instead of their cached copies.
-  const IMG_V = 21;
+  const IMG_V = 22;
   const wrapImg = (src) => `<img src="images/${src}?v=${IMG_V}" alt="" class="diagram-icon diagram-icon-photo">`;
 
   // ---- Base structure layout (253-1/253-2/253-3/half rollcage) -- real

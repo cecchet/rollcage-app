@@ -697,15 +697,16 @@
     // bend at each front corner (HALO_BEND_R) and across the windshield, its
     // middle where the windshield transverse bar's is (HALO_CUT_X) -- drawn
     // in 2 halves meeting in line at the car's middle ("Halo left/right");
-    // and the front pillars ("Halo pillar ..."): each lateral's foot, upright
-    // and lower bend, then straight up to the halo's side, welded onto it
+    // and the front pillars ("Halo pillar ..."): each lateral's foot and
+    // upright, a bend (HALO_BEND_R, as the halo's) where the lateral's own
+    // lower bend is, then straight up to the halo's side, welded onto it
     // just behind its bend (HALO_PILLAR_GAP) -- the bends on the outside of
     // the pillars, unlike a 253-3's laterals running on into the roof. Each
     // lateral clipped at a plane across it, so the cuts are clean; app.js
     // shows them only for a halo cage, in place of the laterals and the
     // transverse bar. (cm, as the meshes)
     let HALO_CUT_X = 144;
-    const HALO_BEND_R = 12, HALO_PILLAR_GAP = 8, HALO_PILLAR_CUT_X = 97;
+    const HALO_BEND_R = 12, HALO_PILLAR_GAP = 8;
     function createHaloParts() {
       const tm = meshes["Transverse member.stl"];
       if (tm) {
@@ -740,10 +741,10 @@
       ["left", "right"].forEach((side) => {
         const m = src[side], pos = m.userData.rawPositions, o = m.position;
         const sg = S[side].c.y < ym ? 1 : -1; // (inward, across the car)
-        // (keepRear: behind the plane at X; else ahead of it)
-        const clipAt = (X, keepRear) => {
-          const out = [], XC = X - o.x;
-          const inside = (v) => (keepRear ? v[0] >= XC : v[0] <= XC);
+        // (the triangles where f <= 0, cut where f = 0 -- f linear: a plane)
+        const clipBy = (f) => {
+          const out = [];
+          const inside = (v) => f(v) <= 0;
           for (let i = 0; i < pos.length; i += 9) {
             const tri = [[pos[i], pos[i + 1], pos[i + 2]], [pos[i + 3], pos[i + 4], pos[i + 5]], [pos[i + 6], pos[i + 7], pos[i + 8]]];
             const poly = [];
@@ -751,12 +752,14 @@
               const a = tri[k], b = tri[(k + 1) % 3];
               const ia = inside(a), ib = inside(b);
               if (ia) poly.push(a);
-              if (ia !== ib) { const f = (XC - a[0]) / (b[0] - a[0]); poly.push([XC, a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2])]); }
+              if (ia !== ib) { const fa = f(a), t = fa / (fa - f(b)); poly.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]); }
             }
             for (let k = 1; k + 1 < poly.length; k++) out.push(...poly[0], ...poly[k], ...poly[k + 1]);
           }
           return out;
         };
+        // (keepRear: behind the plane at X; else ahead of it)
+        const clipAt = (X, keepRear) => clipBy((v) => (keepRear ? X - o.x - v[0] : v[0] - (X - o.x)));
         const local = (pts) => pts.map((p) => p.clone().sub(o));
         // (Its triangles facing out or in, as the lateral's -- a mirrored
         // STL's face the other way: Part 9 finds a tube's axis by moving its
@@ -793,11 +796,43 @@
         const c1 = path[path.length - 1], mid = new THREE.Vector3(c1.x, ym, s0.z);
         const uPath = local(path.concat(straightPoints(c1, mid, 3).slice(1)));
         const halo = clipAt(XS, true).concat(matched(Array.from(sweepPositions(uPath, r, false, true)), nearestOn(uPath)));
-        // The pillar: the lateral ahead of HALO_PILLAR_CUT_X (its foot, upright
-        // and lower bend), then straight up to the halo's side at XJ.
-        const e = section(m, HALO_PILLAR_CUT_X), j = section(m, XJ);
-        const legPath = e && j ? local(straightPoints(e.c, j.c, 3)) : null;
-        const pillar = clipAt(HALO_PILLAR_CUT_X, false).concat(legPath ? matched(Array.from(sweepPositions(legPath, r, false, true)), nearestOn(legPath)) : []);
+        // The pillar: the lateral's foot and upright, then a bend where the
+        // lateral's lower bend is (the corner C where its upright's line and
+        // its windscreen run's line meet), and straight up to the halo's side
+        // at XJ -- one straight run from the bend, no kink. (local coordinates)
+        let zmin = Infinity, xmin = Infinity;
+        for (let i = 0; i < pos.length; i += 3) { zmin = Math.min(zmin, pos[i + 2]); xmin = Math.min(xmin, pos[i]); }
+        const sectionZ = (Z) => {
+          const pts = [];
+          for (let i = 0; i < pos.length; i += 9) for (let k = 0; k < 3; k++) {
+            const a = i + 3 * k, b = i + 3 * ((k + 1) % 3);
+            if ((pos[a + 2] - Z) * (pos[b + 2] - Z) >= 0) continue;
+            const f = (Z - pos[a + 2]) / (pos[b + 2] - pos[a + 2]);
+            pts.push(new THREE.Vector3(pos[a] + f * (pos[b] - pos[a]), pos[a + 1] + f * (pos[b + 1] - pos[a + 1]), Z));
+          }
+          return pts.length < 6 ? null : pts.reduce((t, p) => t.add(p), new THREE.Vector3()).multiplyScalar(1 / pts.length);
+        };
+        const u0 = sectionZ(zmin + 8), u1 = sectionZ(zmin + 30);
+        const w0 = section(m, xmin + o.x + 16), w1 = section(m, xmin + o.x + 40), jS = section(m, XJ);
+        let pillar = [];
+        haloPillarTops[side] = null;
+        if (u0 && u1 && w0 && w1 && jS) {
+          const t1 = u1.clone().sub(u0).normalize(), p2 = w0.c.clone().sub(o), t2 = w1.c.clone().sub(o).sub(p2).normalize();
+          // (the point on the upright's line nearest the windscreen run's)
+          const wv = u0.clone().sub(p2), b = t1.dot(t2), den = 1 - b * b;
+          const C = u0.clone().addScaledVector(t1, den > 1e-6 ? (b * wv.dot(t2) - wv.dot(t1)) / den : 0);
+          const J = jS.c.clone().sub(o), d2 = J.clone().sub(C).normalize();
+          const th = t1.angleTo(d2), T = HALO_BEND_R * Math.tan(th / 2);
+          const A = C.clone().addScaledVector(t1, -T), axis = new THREE.Vector3().crossVectors(t1, d2).normalize();
+          const nrm = d2.clone().addScaledVector(t1, -d2.dot(t1)).normalize(), cen = A.clone().addScaledVector(nrm, HALO_BEND_R);
+          const arc = [];
+          for (let k = 0; k <= 12; k++) arc.push(cen.clone().add(A.clone().sub(cen).applyAxisAngle(axis, (th * k) / 12)));
+          const legPath = arc.concat(straightPoints(arc[arc.length - 1], J, 3).slice(1));
+          pillar = clipBy((v) => (v[0] - A.x) * t1.x + (v[1] - A.y) * t1.y + (v[2] - A.z) * t1.z)
+            .concat(matched(Array.from(sweepPositions(legPath, r, false, true)), nearestOn(legPath)));
+          // (where 253-15's top meets it: just below the halo -- world)
+          haloPillarTops[side] = J.clone().addScaledVector(d2, -HALO_15_BELOW).add(o);
+        }
         [["Halo " + side + ".stl", halo], ["Halo pillar " + side + ".stl", pillar]].forEach(([name, arr]) => {
           const positions = new Float32Array(arr);
           const geometry = new THREE.BufferGeometry();
@@ -1551,6 +1586,11 @@
   // exactly that far instead of the set amounts above (negative: the same
   // distance; a 253-15 top then goes back along the roof).
   let junctionOffsets = [];
+  // A halo cage's front pillars: where 253-15's top meets each, HALO_15_BELOW
+  // (cm) down its straight run from the halo (world, as modeled; see
+  // createHaloParts) -- a "haloPillar" junction offset puts it there.
+  let haloPillarTops = {};
+  const HALO_15_BELOW = 7;
   // 253-9's bend bars drawn with their bends where they were measured (see
   // setDoorBends): file -> { front, rear (cm, from the bar's front / rear
   // end to its front / rear bend, null = as modeled), bends: 1 or 2, from:
@@ -2164,6 +2204,10 @@
       };
       return deform(at(target)).sub(deform(near.p));
     }
+    if (o.move === "haloPillar") {
+      const at = haloPillarTops[o.side];
+      return at ? deform(at.clone()).sub(deform(here.clone())) : null;
+    }
     if (o.move === "alongPillar" && a.pillarCurves && a.pillarCurves[o.side] && a.pillarCurves[o.side].length > 1) {
       const c = a.pillarCurves[o.side];
       const near = c.reduce((best, pt) => (pt.p.distanceTo(here) < best.p.distanceTo(here) ? pt : best));
@@ -2485,7 +2529,9 @@
       // 253-15 as drawn: its foot, (2 bars) where they meet, its top.
       const line = two ? [zEnds(meshes["253-15 " + side + " lower.stl"]).lo, zEnds(meshes["253-15 " + side + " lower.stl"]).hi, zEnds(meshes["253-15 " + side + " upper.stl"]).hi]
         : [zEnds(one).lo, zEnds(one).hi];
-      const latPts = pointsOf(lat);
+      // (a halo cage: its front pillar, in place of the hidden lateral)
+      const pillar = litFiles.has("Halo pillar " + side + ".stl") && meshes["Halo pillar " + side + ".stl"];
+      const latPts = pointsOf(pillar || lat);
       // 253-33: from the front lateral at its bend (253-15 furthest from it
       // there) straight to 253-15, square to it -- to the nearest point of
       // 253-15 as drawn (either build).

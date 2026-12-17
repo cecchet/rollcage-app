@@ -389,6 +389,7 @@
     label: session() ? accountLabel() : "Sign in (cloud sync)",
     title: "Your account, and cloud sync: your rollcage library the same on every device (Pro plans)",
     onclick: openDialog,
+    header: true, // in the library's header, top right
   }));
   if (app.setLibraryNote) app.setLibraryNote(() => (session() && syncing() ? "Saved in this browser, and synced to " + app.account.me() + "'s account." : ""));
   refreshButton();
