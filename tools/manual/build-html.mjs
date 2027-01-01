@@ -63,7 +63,7 @@ for (let i = 0; i < lines.length; i++) {
       cur.subs.push({ id, title: m[2] });
       push(`<h3 class="sub-head" id="${id}">${inline(m[2])}</h3>`);
     }
-  } else if ((m = /^&#91;image: (.*)\\\]$/.exec(line))) {
+  } else if ((m = /^&#91;image: (.*)\\\]$/.exec(line) || /^\*Image: (.*)\*$/.exec(line))) {
     const alt = m[1];
     const img = IMAGES.find(([start]) => alt.startsWith(start));
     if (!img) { missing.push(alt); continue; }

@@ -1302,7 +1302,7 @@
         if (!rowId || !value || typeof value !== "object" || value.value === "" || value.value == null) return false;
         const limit = junctionLimitMM(elementId);
         const mm = limit == null ? null : toMM({ val: value.value, unit: value.unit || "mm" });
-        return mm != null && !isNaN(mm) && mm > limit;
+        return mm != null && !isNaN(mm) && Math.abs(mm) > limit; // (negative: off it the other way)
       },
       scoreRow: (row) => row.target && row.target.rowId && junctionLimitMM(row.target.elementId) != null && row.id === row.target.elementId + "__" + row.target.rowId,
       text: "Unsafe: a bar joining too far from its junction bends the tube it lands on instead of passing the load through the junction",
@@ -3421,6 +3421,7 @@
       state.answers = cage.answers || {};
       state.pictureSelectMode = null;
       state.activeTab = 1;
+      if (window.CageView.setHaloPillars) window.CageView.setHaloPillars(haloPillarPositions());
       const colors = computeCageColors();
       window.CageView.applyState(colors, false);
       if (window.CageView.setGaps) window.CageView.setGaps(xHalfBarGaps(colors), 5, X_HALF_COLORS);
@@ -8695,7 +8696,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const limit = col.compare && col.compare.value;
       resolveRows(elm).forEach((row) => {
         const v = getAnswer(tableCellId(elm, row, col)).value;
-        const mm = v && v.value !== "" && v.value != null ? toMM({ val: v.value, unit: v.unit || "mm" }) : null;
+        // (entered negative: off its junction the other way -- by how far)
+        const entered = v && v.value !== "" && v.value != null ? toMM({ val: v.value, unit: v.unit || "mm" }) : null;
+        const mm = entered === null ? null : Math.abs(entered);
         if (mm === null || isNaN(mm) || !(mm > limit)) return;
         const over = mm - limit;
         addRow(elm.id + "__" + row.id, row.label, "red",
@@ -9993,6 +9996,20 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       "single-front-right": ["front_roof_right", "rear_roof_left"],
     }[getAnswer("roof_bars").value] || [];
   }
+  // Where a halo cage's front pillars meet the halo (CageView.setHaloPillars):
+  // the distances entered, in mm from its front bend. Not measured: in the
+  // bend with a 253-15 (whose top is right behind it), else as modeled. Null: not a halo cage.
+  function haloPillarPositions() {
+    if (getAnswer("main_structure_layout").value !== "halo") return null;
+    const at = (side) => {
+      const v = getAnswer("halo_pillar_distances__" + side + "__distance").value;
+      const mm = v && v.value !== "" && v.value != null ? toMM({ val: v.value, unit: v.unit || "mm" }) : null;
+      if (mm != null && !isNaN(mm)) return mm;
+      const bar = getAnswer("a_pillar_reinforcement").value;
+      return bar && bar !== "none" ? 0 : null;
+    };
+    return { left: at("left"), right: at("right") };
+  }
   // Every bar end entered as over 100mm from its junction, for the 3D model
   // to draw that end visibly off the junction (CageView.setJunctionOffsets):
   // each end stays on the tube it's welded to and slides along it, away
@@ -10045,9 +10062,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     ["left", "right"].forEach((side) => {
       const cap = side === "left" ? "Left" : "Right";
       const topMM = dist(WINDSHIELD_DIST_ID, "top_" + side), bottomMM = dist(WINDSHIELD_DIST_ID, "bottom_" + side);
-      // (a halo cage: its top on the front pillar, just below the halo -- the
-      // lateral's roof corner it's modeled to isn't there)
-      if (getAnswer("main_structure_layout").value === "halo") ["253-15 " + cap + ".stl", "253-15 " + side + " upper.stl"].forEach((file) => out.push({ file, end: "top", move: "haloPillar", side }));
+      // (a halo cage: its top always on the halo's side, that far behind the
+      // front bend -- the lateral's roof corner it's modeled to isn't there)
+      if (getAnswer("main_structure_layout").value === "halo") ["253-15 " + cap + ".stl", "253-15 " + side + " upper.stl"].forEach((file) => out.push({ file, end: "top", move: "haloSide", side, mm: topMM || 0 }));
       else if (over(WINDSHIELD_DIST_ID, "top_" + side)) ["253-15 " + cap + ".stl", "253-15 " + side + " upper.stl"].forEach((file) => out.push({ file, end: "top", move: "alongPillar", side, mm: topMM }));
       if (over(WINDSHIELD_DIST_ID, "bottom_" + side)) ["253-15 " + cap + ".stl", "253-15 " + side + " lower.stl"].forEach((file) => out.push({ file, end: "bottom", move: "alongPillar", side, mm: bottomMM }));
     });
@@ -11408,6 +11425,9 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   const PILLAR_TUBE_JUNCTION_POINTS = {
     "Front left lateral.stl": [{ ghost: true }, { elementId: "backstay_distance_upper_laterals", rowId: "left" }],
     "Front right lateral.stl": [{ ghost: true }, { elementId: "backstay_distance_upper_laterals", rowId: "right" }],
+    // (a halo cage's front pillars: where they meet the halo)
+    "Halo pillar left.stl": [{ ghost: true }, { elementId: "halo_pillar_distances", rowId: "left" }],
+    "Halo pillar right.stl": [{ ghost: true }, { elementId: "halo_pillar_distances", rowId: "right" }],
     "Left backstay.stl": () => backstayJunctionPoints("left"),
     "Right backstay.stl": () => backstayJunctionPoints("right"),
   };
@@ -12811,7 +12831,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // On the model while Part 9 is open: its numbers on it (as the kept cage's
   // view has), and no Ghost bars / Occupants (nothing for them to do there).
   // Each 3D view's numbers at the step it shows (cage_view.js onStressStep --
-  // both views at the same force, step for step): the force, in green once
+  // both views at the same force till one gives way): the force, in green once
   // past the test's reference (FIA) force; how far the plate has pushed in,
   // in red once past its limit; and from the step it gives way, the most it
   // held. Also on the exported video.
@@ -12820,7 +12840,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (!fr) return null;
     const run = view === "main" ? loadTestRun : loadTestKeptRun;
     const r = run && run.result && !run.result.error ? run.result : null;
-    // (the force pushing, the same on both views: past what a cage holds, it folds on under it)
+    // (the force at this step: past the most a cage holds, what it still takes as it folds)
     const R = F != null ? F : Math.abs(fr.R);
     const parts = [
       { text: loadTestDaN(R), cls: r && r.force > 0 && R > r.force * (1 + 1e-6) ? "ok" : "" },
@@ -13982,7 +14002,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   }
   // The PDF report of the active simulation's tests (under Results).
   function loadTestReportButton() {
-    const b = el("button", { class: "btn small secondary", title: "Run the simulation's tests at their reference load on this cage and download the results, with a picture of each, as a PDF",
+    const b = el("button", { class: "btn small secondary", title: "Run the simulation's tests at their reference load on this cage (and the one kept for comparison, side by side) and download the results, with a picture of each, as a PDF",
       onclick: () => generateLoadTestReport() }, ["Generate test report (PDF)"]);
     if (loadTestReporting) { b.disabled = true; b.textContent = "Generating the report…"; }
     return b;
@@ -14143,29 +14163,41 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     loadTestReportOverlay("Starting…");
     const cage = run.cage, weightKg = loadTestWeightKg() || 1200, w = Math.round(weightKg + 150);
     const tests = loadTestReportTests(cage);
+    // (A cage kept for comparison: each test on it too, both in the report side by side.)
+    const keptCage = loadTestKeptCage(), keptStamp = loadTestKeptStamp();
     const runner = loadTestReportRunner = loadTestRunner();
     // (A moment for the page to update -- a timer, not an animation frame:
     // a tab in the background gets none. The pictures draw their own frame.)
     const frame = () => new Promise((res) => setTimeout(res, 30));
+    // (a cage at the end of its push; from: a test's two cages seen from the same side)
+    const picture = async (c, out, from) => {
+      const r = out.result;
+      if (r.error) return null;
+      window.CageView.showStress({ curves: out.curves, frames: out.curves.frames, peak: r.peak, stamp: r.stamp, fixed: r.fixed, marks: r.marks, scale: 1, limit: r.limit, fia: r.fia, fileColors: loadTestFileColors(c), gussets: loadTestGussetMeshes(c), gussetOffsets: r.gussetOffsets, gussetTris: r.gussetTris });
+      await frame();
+      return window.CageView.stressSnapshot({ from, focus: r.stamp && r.stamp.center, maxWidth: 900 });
+    };
     try {
       for (let i = 0; i < tests.length && !loadTestReportCancel; i++) {
-        loadTestReportOverlay("Running test " + (i + 1) + " of " + tests.length + ": " + tests[i].where + " -- " + tests[i].load + (tests[i].label ? ", " + tests[i].label : "") + "…");
+        loadTestReportOverlay("Running test " + (i + 1) + " of " + tests.length + (keptCage ? ", on both cages" : "") + ": " + tests[i].where + " -- " + tests[i].load + (tests[i].label ? ", " + tests[i].label : "") + "…");
         const t = tests[i];
         // (The simulations run already, on this cage and weight: their results.)
         const kept = loadTestAllFresh() ? loadTestAll.tests.find((x) => x.r && sameLoadTest(x.spec, t.spec)) : null;
         const out = kept ? { result: kept.r, curves: kept.curves } : await loadTestReportCompute(runner, cage, t.spec, weightKg);
         if (loadTestReportCancel) break;
         t.r = out.result;
-        if (!t.r.error) {
-          window.CageView.showStress({ curves: out.curves, frames: out.curves.frames, peak: t.r.peak, stamp: t.r.stamp, fixed: t.r.fixed, marks: t.r.marks, scale: 1, limit: t.r.limit, fia: t.r.fia, fileColors: loadTestFileColors(cage), gussets: loadTestGussetMeshes(cage), gussetOffsets: t.r.gussetOffsets, gussetTris: t.r.gussetTris });
-          await frame();
-          t.img = window.CageView.stressSnapshot({ from: loadTestReportView(t.spec, t.r), focus: t.r.stamp && t.r.stamp.center, maxWidth: 900 });
+        if (keptCage) {
+          const ko = kept && kept.kr && loadTestAll.keptAt === keptStamp ? { result: kept.kr, curves: kept.kcurves } : await loadTestReportCompute(runner, keptCage, t.spec, weightKg);
+          if (loadTestReportCancel) break;
+          t.kr = ko.result;
+          t.kimg = await picture(keptCage, ko, loadTestReportView(t.spec, t.r.error ? t.kr : t.r));
         }
+        t.img = await picture(cage, out, loadTestReportView(t.spec, t.r));
       }
       if (!loadTestReportCancel) {
         loadTestReportOverlay("Writing the report…");
         await frame();
-        buildLoadTestReportPdf(tests, cage, weightKg, w);
+        buildLoadTestReportPdf(tests, cage, weightKg, w, keptCage);
       }
     } catch (e) {
       console.error("Load test report:", e);
@@ -14216,11 +14248,25 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     if (dmg) return { text: within + ", but a tube " + dmg, color: [190, 120, 0], kind: "warn" };
     return { text: within, color: [30, 140, 60], kind: "ok" };
   }
-  function buildLoadTestReportPdf(tests, cage, weightKg, w) {
+  // A test's result in the report's summary table: what gives, in a few words.
+  function loadTestReportOutcome(r) {
+    if (r.error) return r.error;
+    const n = (list, one, many) => ((list || []).length ? list.length + " " + (list.length > 1 ? many : one) : null);
+    const damage = [n(r.ruptures, "tube breaks", "tubes break"), n(r.buckled, "buckles", "buckle"), n(r.hinges, "bends for good", "bend for good"), n(r.stretched, "stretches for good", "stretch for good")].filter(Boolean).join(", ")
+      .replace(/^(\d+) (?!tube)/, (m, k) => k + (k === "1" ? " tube " : " tubes "));
+    const head = r.collapsed ? "Gives way: holds at most " + loadTestDaN(r.peak) + ", " + Math.round(r.reached * 100) + "% of the load" : r.deflection > r.limit ? "Holds, beyond the " + (r.fia ? "limit" : "reference") : "Holds";
+    return head + (damage ? ". " + damage.charAt(0).toUpperCase() + damage.slice(1) + "." : r.collapsed ? "." : ", every tube elastic.");
+  }
+  // keptCage: the cage compared with (each test's kr and kimg), or null.
+  function buildLoadTestReportPdf(tests, cage, weightKg, w, keptCage) {
     const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
     const PW = 210, PH = 297, M = 15, CW = PW - 2 * M;
     let y = M;
     const name = loadTestCageName();
+    // The cages in the report, each in its color when there are two.
+    const cages = [{ name, cage, color: [37, 99, 235], r: (t) => t.r, img: (t) => t.img }];
+    if (keptCage) cages.push({ name: loadTestKeptName(), cage: keptCage, color: [219, 39, 119], r: (t) => t.kr, img: (t) => t.kimg });
+    const two = cages.length > 1;
     const ascii = (s) => String(s).replace(/[‐-―]/g, "-").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/…/g, "...").replace(/≥/g, ">=").replace(/≤/g, "<=");
     const text = (s, x, size, opts) => {
       const o = opts || {};
@@ -14236,13 +14282,15 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const lbs = Math.round(weightKg * 2.20462);
     // Cover: the cage, the car's weight, how it's tested, then every test at a glance.
     text("Load test simulation report", M, 20, { bold: true, after: 2 });
-    text(name, M, 14, { bold: true, after: 1 });
+    if (two) {
+      text("Comparing two cages", M, 14, { bold: true, after: 1 });
+      cages.forEach((c) => text(c.name, M, 12, { bold: true, color: c.color, after: 0.8 }));
+      y += 0.5;
+    } else text(name, M, 14, { bold: true, after: 1 });
     text("Car weight " + Math.round(weightKg) + " kg (" + lbs + " lb). Reference loads: a multiple of w = car weight in kg + 150 kg = " + w + " daN. Generated " + new Date().toLocaleString() + ".", M, 9.5, { color: [80, 80, 80], after: 3 });
     text("Disclaimer: these load tests are for illustration only. They're a simplified model of the cage as drawn, to compare designs -- not real simulations or load tests. They don't certify a cage, and they don't predict how it behaves in a crash.", M, 8.5, { italic: true, color: [90, 90, 90], after: 2 });
     text("Every test is run at its reference load: the FIA's test force for an FIA test, else a load sized the same way (FIA limit 50 mm under load; the others are judged against a reference of 50 or 100 mm). Each picture shows the cage at the end of the push: each tube in its tubing's color (see Tubing), and where it's loaded past 40% of what it takes before bending for good, from green to red (bends for good) and purple (broken or buckled); the plate in blue and the deflection limit as a dashed amber outline.", M, 8.5, { color: [60, 60, 60], after: 4 });
-    // The tubing tested: the primary and secondary sizes (Part 2), then which
-    // bars are at each size, as the model's tubes are sized for the tests.
-    // Section numbers: 1 the tubing, 2 the summary, then a section per
+    // Section numbers: 1 the summary, 2 the tubing, then a section per
     // "Where" (3, 4...), a subsection per load (3.1...), and one per side or
     // direction where a load has several (3.3.1...).
     let wi = 2, li = 0, ti = 0, pw = null, pl = null;
@@ -14254,7 +14302,77 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       t.loadNum = wi + "." + li;
       t.num = t.label ? t.loadNum + "." + ti : t.loadNum;
     });
-    text("1. Tubing", M, 13, { bold: true, after: 1.5 });
+    // Every test at a glance: its deflection and what fails, for each cage.
+    text("1. Summary", M, 13, { bold: true, after: 1.5 });
+    cages.forEach((c) => {
+      const kinds = tests.map((t) => loadTestReportStatus(c.r(t)).kind), count = (k) => kinds.filter((x) => x === k).length;
+      const warn = count("warn"), ok = count("ok") + warn, out = count("muted");
+      text((two ? c.name + ": " : "") + ok + " of " + tests.length + " tests within the deflection limit" + (warn ? " (" + warn + " with a tube damaged)" : "") + ", " + count("over") + " failed" + (out ? ", " + out + " not computed" : "") + ".", M, 9, { bold: two, color: two ? c.color : [40, 40, 40], after: 0.6 });
+    });
+    y += 1.5;
+    const cols = two ? [12, 42, 14] : [14, 62, 18]; // (number, test, limit)
+    const defW = two ? 17 : 22, resW = (CW - cols[0] - cols[1] - cols[2]) / cages.length - defW;
+    const colX = [M, M + cols[0], M + cols[0] + cols[1]];
+    const cageX = (i) => M + cols[0] + cols[1] + cols[2] + i * (defW + resW);
+    const rowFont = (size, bold, color) => { doc.setFont("helvetica", bold ? "bold" : "normal"); doc.setFontSize(size); doc.setTextColor(...color); };
+    const tableHead = () => {
+      if (two) {
+        rowFont(8.5, true, [255, 255, 255]);
+        const names = cages.map((c) => doc.splitTextToSize(ascii(c.name), defW + resW - 3).slice(0, 2));
+        const h = 2.2 + 3.5 * Math.max(...names.map((n) => n.length));
+        cages.forEach((c, i) => { doc.setFillColor(...c.color); doc.rect(cageX(i) + 0.3, y, defW + resW - 0.6, h, "F"); doc.text(names[i], cageX(i) + 1.5, y + 3.7); });
+        y += h;
+      }
+      doc.setFillColor(228, 232, 238);
+      doc.rect(M, y, CW, 5.2, "F");
+      rowFont(8, true, [40, 40, 40]);
+      ["#", "Test", "Limit"].forEach((h, i) => doc.text(h, colX[i] + 1, y + 3.6));
+      cages.forEach((c, i) => { doc.text("Deflection", cageX(i) + 1, y + 3.6); doc.text("Result", cageX(i) + defW + 1, y + 3.6); });
+      y += 5.2;
+    };
+    const tableRoom = (h) => { if (y + h > PH - M) { doc.addPage(); y = M; tableHead(); } };
+    room(30);
+    tableHead();
+    let lastWhere = null;
+    tests.forEach((t) => {
+      rowFont(8, false, [20, 20, 20]);
+      const what = doc.splitTextToSize(ascii(t.load + (t.label ? " -- " + t.label : "")), cols[1] - 2);
+      const results = cages.map((c) => doc.splitTextToSize(ascii(loadTestReportOutcome(c.r(t))), resW - 2));
+      const h = 3.3 * Math.max(what.length, ...results.map((l) => l.length)) + 1.8;
+      if (t.where !== lastWhere) {
+        tableRoom(5 + h);
+        doc.setFillColor(244, 246, 249);
+        doc.rect(M, y, CW, 5, "F");
+        rowFont(8.5, true, [20, 20, 20]);
+        doc.text(ascii(t.whereNum + ". " + t.where), M + 1, y + 3.5);
+        y += 5;
+        lastWhere = t.where;
+      } else tableRoom(h);
+      rowFont(8, false, [20, 20, 20]);
+      doc.text(t.num, colX[0] + 1, y + 3.4);
+      doc.text(what, colX[1] + 1, y + 3.4);
+      const any = cages.map((c) => c.r(t)).find((r) => !r.error);
+      if (any) doc.text(any.limit + " mm", colX[2] + 1, y + 3.4);
+      cages.forEach((c, i) => {
+        const r = c.r(t);
+        rowFont(8, true, loadTestReportStatus(r).color);
+        doc.text(r.error ? "-" : r.deflection.toFixed(1) + " mm", cageX(i) + 1, y + 3.4);
+        doc.setFont("helvetica", "normal");
+        doc.text(results[i], cageX(i) + defW + 1, y + 3.4);
+      });
+      y += h;
+      doc.setDrawColor(222, 226, 232);
+      doc.setLineWidth(0.15);
+      doc.line(M, y, M + CW, y);
+    });
+    y += 1.5;
+    text("Green: within the deflection limit. Amber: within it, but a tube breaks, buckles, or bends or stretches for good. Red: beyond it, or the cage gives way -- its deflection is then the one at the most it held.", M, 7.5, { italic: true, color: [90, 90, 90], after: 1 });
+    // The tubing tested: the primary and secondary sizes (Part 3), then which
+    // bars are at each size, as the model's tubes are sized for the tests.
+    y += 5;
+    room(30);
+    text("2. Tubing", M, 13, { bold: true, after: 1.5 });
+    if (two) text(name, M, 10.5, { bold: true, color: cages[0].color, after: 0.8 });
     const matLabel = (id) => (TUBE_MATERIALS.find(([m]) => m === id) || [id, id ? String(id) : "material not entered"])[1];
     // (inches first, then mm -- 1.75" is 44.45 mm: rounded half up, 44.5)
     const fmt = (mmv) => (mmv / 25.4).toFixed(3).replace(/0+$/, "").replace(/\.$/, "") + "\" (" + (Math.round(mmv * 10 + 1e-6) / 10) + " mm)";
@@ -14264,45 +14382,85 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       const size = D != null && th != null ? fmt(D) + " x " + fmt(th) : "not entered -- taken as the FIA minimum, " + (spec === "primary" ? "45 x 2.5 mm" : "38 x 2.5 mm");
       text((spec === "primary" ? "Primary" : "Secondary") + " tubing: " + matLabel(v.material) + ", " + size, M + 3, 9, { after: 0.8 });
     });
-    const groups = new Map();
-    Object.entries(cage.sections || {}).forEach(([file, s]) => {
-      const key = s.material + "|" + s.D.toFixed(2) + "|" + s.t.toFixed(2);
-      if (!groups.has(key)) groups.set(key, { s, bars: [] });
-      groups.get(key).bars.push((cage.labels && cage.labels[file]) || loadTestBarLabel(file));
-    });
     // (each with its color in the pictures)
     const tubeColors = loadTestTubeColors();
-    [...groups.entries()].sort((a, b) => b[1].s.D - a[1].s.D || b[1].s.t - a[1].s.t).forEach(([key, { s, bars }]) => {
-      const mat = (window.CageStress.MATERIALS[s.material] || {}).label || s.material;
-      const hex = tubeColors.get(key) || "#9ca3af";
+    const tubing = (c) => loadTestTubeGroups(c).forEach((g) => {
+      const mat = (window.CageStress.MATERIALS[g.s.material] || {}).label || g.s.material;
+      const bars = g.files.map((file) => (c.labels && c.labels[file]) || loadTestBarLabel(file));
+      const hex = tubeColors.get(g.key) || "#9ca3af";
       room(5);
       doc.setFillColor(...[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
       doc.setDrawColor(150, 150, 150);
       doc.rect(M + 3, y + 1, 7, 2.4, "FD");
-      text(mat + " " + fmt(s.D) + " x " + fmt(s.t) + ": " + [...new Set(bars)].sort().join(", ") + ".", M + 12, 8, { color: [70, 70, 70], after: 0.8 });
+      text(mat + " " + fmt(g.s.D) + " x " + fmt(g.s.t) + ": " + [...new Set(bars)].sort().join(", ") + ".", M + 12, 8, { color: [70, 70, 70], after: 0.8 });
     });
+    tubing(cage);
     const a = (loadTestRun && loadTestRun.assumed) || {};
     if (a.unclassified) text("Tubes not classified in Part 2 count as primary for the main hoop, front hoop / laterals and backstays, secondary for the rest.", M + 3, 8, { italic: true, color: [90, 90, 90], after: 0.8 });
-    y += 3;
-    text("2. Summary", M, 13, { bold: true, after: 1.5 });
-    let lastWhere = null;
-    tests.forEach((t) => {
-      if (t.where !== lastWhere) { room(10); text(t.whereNum + ". " + t.where, M, 10, { bold: true, after: 0.5 }); lastWhere = t.where; }
-      const st = loadTestReportStatus(t.r);
-      const head = t.r.error ? t.r.error : t.r.collapsed ? "holds at most " + loadTestDaN(t.r.peak) : t.r.deflection.toFixed(1) + " mm";
-      room(5);
-      doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(20, 20, 20);
-      doc.text(ascii(t.num + "  " + t.load + (t.label ? " -- " + t.label : "")), M + 3, y + 3);
-      doc.text(ascii(head), M + 85, y + 3);
-      doc.setTextColor(...st.color);
-      const stLines = doc.splitTextToSize(ascii(st.text), PW - M - (M + 125));
-      doc.text(stLines, M + 125, y + 3);
-      y += 4.4 + 3.6 * (stLines.length - 1);
-    });
+    if (two) {
+      y += 1.5;
+      room(12);
+      text(cages[1].name, M, 10.5, { bold: true, color: cages[1].color, after: 0.8 });
+      tubing(keptCage);
+    }
     // The tests, a section per "Where", a subsection per load.
     lastWhere = null;
     let lastLoad = null;
+    // Two cages: a test's pictures side by side, each one's results under its own.
+    const GAP = 6, colW = (CW - GAP) / 2;
+    const cageColumn = (c, t, x, y0, size, draw) => {
+      const r = c.r(t), img = c.img(t);
+      let cy = y0;
+      const put = (s, sz, color, bold, after) => {
+        doc.setFont("helvetica", bold ? "bold" : "normal"); doc.setFontSize(sz); doc.setTextColor(...color);
+        doc.splitTextToSize(ascii(s), colW).forEach((l) => { if (draw) doc.text(l, x, cy + sz * 0.336); cy += sz * 0.42; });
+        cy += after;
+      };
+      // (the names on one line each, so the pictures line up)
+      doc.setFont("helvetica", "bold"); doc.setFontSize(10);
+      const nm = doc.splitTextToSize(ascii(c.name), colW);
+      put(nm.length > 1 ? nm[0].slice(0, -3) + "..." : nm[0], 10, c.color, true, 1);
+      const boxH = 60;
+      if (img) {
+        try {
+          const p = doc.getImageProperties(img), k = Math.min(colW / p.width, boxH / p.height);
+          if (draw) doc.addImage(img, "JPEG", x + (colW - p.width * k) / 2, cy + (boxH - p.height * k) / 2, p.width * k, p.height * k);
+        } catch (e) { /* no picture */ }
+      }
+      if (!r.error) cy += boxH + 2.5;
+      if (r.error) { put(r.error, size, [200, 40, 40], false, 1); return cy - y0; }
+      loadTestReportLines(r, c.cage.labels).forEach((l) => {
+        if (l.kind !== "big") { put(l.text, size, l.kind === "over" || l.kind === "break" ? [200, 40, 40] : l.kind === "yield" ? [170, 110, 0] : [40, 40, 40], false, 1); return; }
+        put(l.text, size + 1.5, r.collapsed ? [200, 40, 40] : [20, 20, 20], true, 1.2);
+        const pct = r.collapsed ? 1 : Math.min(1, r.deflection / r.limit), over = r.collapsed || r.deflection > r.limit;
+        if (draw) {
+          doc.setFillColor(225, 228, 232); doc.rect(x, cy, colW, 2.4, "F");
+          doc.setFillColor(...(over ? [230, 110, 100] : [110, 200, 140])); doc.rect(x, cy, Math.max(0.5, colW * pct), 2.4, "F");
+          doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(110, 110, 110);
+          doc.text("0", x, cy + 5.6);
+          doc.text((r.fia ? "FIA limit " : "Reference ") + r.limit + " mm", x + colW, cy + 5.6, { align: "right" });
+        }
+        cy += 7.6;
+      });
+      return cy - y0;
+    };
+    const compared = (t) => {
+      // (kept whole on a page: smaller words if the lists of tubes are that long)
+      let size = 8.5;
+      const height = () => Math.max(...cages.map((c, i) => cageColumn(c, t, M + i * (colW + GAP), 0, size, false)));
+      const desc = () => { doc.setFont("helvetica", "normal"); doc.setFontSize(8); return doc.splitTextToSize(ascii(loadTestDescription(t.spec, w)), CW).length * 8 * 0.42 + 2; };
+      const newWhere = t.where !== lastWhere;
+      const head = desc() + (t.label ? 5.5 : 0) + (newWhere ? 16 : t.load !== lastLoad ? 8 : 0);
+      while (size > 5 && head + height() > PH - 2 * M) size -= 0.5;
+      if (newWhere) { doc.addPage(); y = M; text(t.whereNum + ". " + t.where, M, 16, { bold: true, after: 2 }); lastWhere = t.where; lastLoad = null; }
+      else room(head + height());
+      if (t.load !== lastLoad) { text(t.loadNum + " " + t.load, M, 12.5, { bold: true, after: 1.5 }); lastLoad = t.load; }
+      if (t.label) text(t.num + " " + t.label, M, 10.5, { bold: true, after: 1 });
+      text(loadTestDescription(t.spec, w), M, 8, { color: [90, 90, 90], after: 2 });
+      y += Math.max(...cages.map((c, i) => cageColumn(c, t, M + i * (colW + GAP), y, size, true))) + 6;
+    };
     tests.forEach((t) => {
+      if (two) { compared(t); return; }
       const r = t.r;
       // (a block: the picture on the left, fitted in 80 x 70 mm, the results beside it)
       let imgW = 0, imgH = 0;
@@ -14344,7 +14502,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
       y = Math.max(y, descTop + imgH) + 6;
       if (y < top) y = top;
     });
-    doc.save((name || NOUN).replace(/[\\/:*?"<>|]+/g, "-") + " - load test report.pdf");
+    doc.save((two ? name + " vs " + cages[1].name : name || NOUN).replace(/[\\/:*?"<>|]+/g, "-") + " - load test report.pdf");
   }
   // Or compare with a cage from the library: a saved rollcage or a
   // template, without opening it -- its design put on the 3D model just
@@ -15442,6 +15600,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
   // Draws the open rollcage on the 3D model: colors, visible parts, and the
   // entered angles and junction distances.
   function applyCageModel() {
+    if (window.CageView.setHaloPillars) window.CageView.setHaloPillars(haloPillarPositions());
     const colors = computeCageColors();
     // (no ghost bars in Part 9: only the cage as tested)
     window.CageView.applyState(colors, state.activeTab === LOAD_TEST_PHASE ? false : (state.activeTab === WELDS_PHASE || state.activeTab === INSTALLATION_PHASE || state.pictureSelectMode || state.damageSelectMode || state.damageViewEventId) ? true : state.showGhostBars);
@@ -15459,7 +15618,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     // The gusset location pictures follow the model's shape: drawn again
     // once it changes (the parts showing, the gussets, angles, junctions).
     const shotsKey = JSON.stringify([Object.keys(colors).filter((f) => colors[f] !== "hidden").sort(), state.showGhostBars, gussetShapes(),
-      getAnswer("main_hoop_lean_angle").value, getAnswer("backstay_angle").value, getAnswer("front_rollbar_angle").value, junctionOffsets(), doorBendShifts()]);
+      getAnswer("main_hoop_lean_angle").value, getAnswer("backstay_angle").value, getAnswer("front_rollbar_angle").value, junctionOffsets(), haloPillarPositions(), doorBendShifts()]);
     if (shotsKey !== gussetShotsKey) {
       gussetShotsKey = shotsKey;
       gussetShotCache.clear();
@@ -15481,11 +15640,14 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     const side = /left$/.test(rowId) ? "left" : /right$/.test(rowId) ? "right" : null;
     const cap = side === "left" ? "Left" : "Right";
     const backstay = (s) => (s === "left" ? "Left" : "Right") + " backstay.stl";
-    const pt = (file, end, refs, view) => ({ file, end, refs, view });
+    // (a halo cage has its halo in place of the transverse member and laterals)
+    const halo = getAnswer("main_structure_layout").value === "halo";
+    const pt = (file, end, refs, view) => ({ file, end, refs: halo && side ? refs.map((f) => (f === "Transverse member.stl" ? "Halo " + side + ".stl" : f)) : refs, view });
     if (elementId === "backstay_distance_upper_laterals") {
       const s = rowId === "left" ? "left" : "right";
-      return pt(backstay(s), "top", ["Front " + s + " lateral.stl"]);
+      return pt(backstay(s), "top", [halo ? "Halo " + s + ".stl" : "Front " + s + " lateral.stl"]);
     }
+    if (elementId === "halo_pillar_distances") return pt("Halo pillar " + rowId + ".stl", "top", ["Halo " + rowId + ".stl"]);
     // 253-7's top ends seen from behind (its plane, the main rollbar's,
     // facing the camera), a little from their side and above.
     if (elementId === "main_diagonal_distances") {
@@ -15590,7 +15752,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     });
     return out;
   }
-  const JUNCTION_SHOT_TABLES = new Set(["backstay_distance_upper_laterals", "main_diagonal_distances", "roof_4_1_distances", "rear_diag_4_1_distances", "roof_4_2_distances", "windshield_distances"]);
+  const JUNCTION_SHOT_TABLES = new Set(["backstay_distance_upper_laterals", "main_diagonal_distances", "roof_4_1_distances", "rear_diag_4_1_distances", "roof_4_2_distances", "windshield_distances", "halo_pillar_distances"]);
   // The structure shown as ghost bars around a gusset: 253-3 and its feet.
   const GUSSET_SHOT_BASE = ["Main rollbar.stl", "Front left lateral.stl", "Front right lateral.stl", "Transverse member.stl", "Left backstay.stl", "Right backstay.stl",
     "Foot front left.stl", "Foot front right.stl", "Foot main rollbar left.stl", "Foot main rollbar right.stl", "Foot rear left.stl", "Foot rear right.stl"];
@@ -15677,7 +15839,7 @@ function sillChoiceField(elm) { return (elm.extraFields || []).find((f) => f.key
     state.activeTab = 1;
     let colors;
     try { colors = computeCageColors(); } finally { state.activeTab = tab; }
-    return window.CageView.focusShots(target, { width, height, base: GUSSET_SHOT_BASE, colors, color: CAGE_COLOR.gussetSinglePlate });
+    return window.CageView.focusShots(target, { width, height, base: getAnswer("main_structure_layout").value === "halo" ? GUSSET_SHOT_BASE.filter((f) => !/lateral|^Transverse/.test(f)).concat(HALO_FILES) : GUSSET_SHOT_BASE, colors, color: CAGE_COLOR.gussetSinglePlate });
   }
   // A click on a small location picture: the same pictures drawn big, in
   // the picture viewer (the one clicked first).

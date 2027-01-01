@@ -701,12 +701,13 @@
     // upright, a bend (HALO_BEND_R, as the halo's) where the lateral's own
     // lower bend is, then straight up to the halo's side, welded onto it
     // just behind its bend (HALO_PILLAR_GAP) -- the bends on the outside of
-    // the pillars, unlike a 253-3's laterals running on into the roof. Each
+    // the pillars, unlike a 253-3's laterals running on into the roof -- or
+    // where setHaloPillars says along the halo (haloCurves). Each
     // lateral clipped at a plane across it, so the cuts are clean; app.js
     // shows them only for a halo cage, in place of the laterals and the
     // transverse bar. (cm, as the meshes)
     let HALO_CUT_X = 144;
-    const HALO_BEND_R = 12, HALO_PILLAR_GAP = 8;
+    const HALO_BEND_R = 12;
     function createHaloParts() {
       const tm = meshes["Transverse member.stl"];
       if (tm) {
@@ -734,7 +735,7 @@
         const c = pts.reduce((t, p) => t.add(p), new THREE.Vector3()).multiplyScalar(1 / pts.length);
         return { c, r: pts.reduce((t, p) => t + p.distanceTo(c), 0) / pts.length };
       };
-      const XF = HALO_CUT_X, XS = XF + HALO_BEND_R, XJ = XS + HALO_PILLAR_GAP;
+      const XF = HALO_CUT_X, XS = XF + HALO_BEND_R;
       const S = { left: section(src.left, XS), right: section(src.right, XS) };
       if (!S.left || !S.right) return;
       const r = Math.min(S.left.r, S.right.r), ym = (S.left.c.y + S.right.c.y) / 2;
@@ -798,8 +799,7 @@
         const halo = clipAt(XS, true).concat(matched(Array.from(sweepPositions(uPath, r, false, true)), nearestOn(uPath)));
         // The pillar: the lateral's foot and upright, then a bend where the
         // lateral's lower bend is (the corner C where its upright's line and
-        // its windscreen run's line meet), and straight up to the halo's side
-        // at XJ -- one straight run from the bend, no kink. (local coordinates)
+        // its windscreen run's line meet), and straight up to the halo -- one straight run from the bend, no kink. (local coordinates)
         let zmin = Infinity, xmin = Infinity;
         for (let i = 0; i < pos.length; i += 3) { zmin = Math.min(zmin, pos[i + 2]); xmin = Math.min(xmin, pos[i]); }
         const sectionZ = (Z) => {
@@ -813,26 +813,41 @@
           return pts.length < 6 ? null : pts.reduce((t, p) => t.add(p), new THREE.Vector3()).multiplyScalar(1 / pts.length);
         };
         const u0 = sectionZ(zmin + 8), u1 = sectionZ(zmin + 30);
-        const w0 = section(m, xmin + o.x + 16), w1 = section(m, xmin + o.x + 40), jS = section(m, XJ);
-        let pillar = [];
-        haloPillarTops[side] = null;
-        if (u0 && u1 && w0 && w1 && jS) {
+        const w0 = section(m, xmin + o.x + 16), w1 = section(m, xmin + o.x + 40);
+        // (the windscreen run's line, up it: what the A-pillar gusset is modeled on)
+        if (w0 && w1) lateralPillarLine[side] = { p: w0.c.clone(), up: w1.c.clone().sub(w0.c).normalize() };
+        // The halo's axis on this side (world), by the distance along it from
+        // the middle of its front bend: + across the windshield (to the car's
+        // middle), - back along its side (to the main rollbar).
+        const HB = (HALO_BEND_R * Math.PI) / 4; // (half the bend's length)
+        const curve = [];
+        let s = -HB;
+        const sidePts = [];
+        for (let X = XS + 4; ; X += 4) { const c = section(m, X); if (!c) break; sidePts.push(c.c); }
+        sidePts.forEach((p, i) => { s -= p.distanceTo(i ? sidePts[i - 1] : path[0]); curve.unshift({ s, p }); });
+        path.concat([mid]).forEach((p, i, l) => { if (i) s += p.distanceTo(l[i - 1]); else s = -HB; curve.push({ s, p: p.clone() }); });
+        haloCurves[side] = { pts: curve, bendEnd: -HB };
+        // (at: the distance along the halo, cm, as haloCurves counts it)
+        const buildPillar = (at) => {
+          const jP = haloPointAt(side, at);
+          if (!(u0 && u1 && w0 && w1 && jP)) return [];
           const t1 = u1.clone().sub(u0).normalize(), p2 = w0.c.clone().sub(o), t2 = w1.c.clone().sub(o).sub(p2).normalize();
           // (the point on the upright's line nearest the windscreen run's)
           const wv = u0.clone().sub(p2), b = t1.dot(t2), den = 1 - b * b;
           const C = u0.clone().addScaledVector(t1, den > 1e-6 ? (b * wv.dot(t2) - wv.dot(t1)) / den : 0);
-          const J = jS.c.clone().sub(o), d2 = J.clone().sub(C).normalize();
+          const J = jP.sub(o), d2 = J.clone().sub(C).normalize();
           const th = t1.angleTo(d2), T = HALO_BEND_R * Math.tan(th / 2);
           const A = C.clone().addScaledVector(t1, -T), axis = new THREE.Vector3().crossVectors(t1, d2).normalize();
           const nrm = d2.clone().addScaledVector(t1, -d2.dot(t1)).normalize(), cen = A.clone().addScaledVector(nrm, HALO_BEND_R);
           const arc = [];
           for (let k = 0; k <= 12; k++) arc.push(cen.clone().add(A.clone().sub(cen).applyAxisAngle(axis, (th * k) / 12)));
           const legPath = arc.concat(straightPoints(arc[arc.length - 1], J, 3).slice(1));
-          pillar = clipBy((v) => (v[0] - A.x) * t1.x + (v[1] - A.y) * t1.y + (v[2] - A.z) * t1.z)
+          haloPillarLine[side] = { top: J.clone().add(o), down: d2.clone().negate() };
+          return clipBy((v) => (v[0] - A.x) * t1.x + (v[1] - A.y) * t1.y + (v[2] - A.z) * t1.z)
             .concat(matched(Array.from(sweepPositions(legPath, r, false, true)), nearestOn(legPath)));
-          // (where 253-15's top meets it: just below the halo -- world)
-          haloPillarTops[side] = J.clone().addScaledVector(d2, -HALO_15_BELOW).add(o);
-        }
+        };
+        haloPillarBuild[side] = (at) => new Float32Array(buildPillar(at == null ? -HB - HALO_PILLAR_GAP : at));
+        const pillar = haloPillarBuild[side](null);
         [["Halo " + side + ".stl", halo], ["Halo pillar " + side + ".stl", pillar]].forEach(([name, arr]) => {
           const positions = new Float32Array(arr);
           const geometry = new THREE.BufferGeometry();
@@ -1586,11 +1601,58 @@
   // exactly that far instead of the set amounts above (negative: the same
   // distance; a 253-15 top then goes back along the roof).
   let junctionOffsets = [];
-  // A halo cage's front pillars: where 253-15's top meets each, HALO_15_BELOW
-  // (cm) down its straight run from the halo (world, as modeled; see
-  // createHaloParts) -- a "haloPillar" junction offset puts it there.
-  let haloPillarTops = {};
-  const HALO_15_BELOW = 7;
+  // A halo cage's halo, by side (world, as modeled; see createHaloParts):
+  // its axis' points by the distance s (cm) along it from the middle of its
+  // front bend (+ across the windshield, - back along the side), and where
+  // the bend ends and the side starts (bendEnd). A "haloSide" junction
+  // offset puts 253-15's top on the side, o.mm behind there.
+  const haloCurves = {};
+  const HALO_PILLAR_GAP = 8; // (cm: a pillar as modeled, behind the bend's end)
+  // Each side's front pillar's positions, its top at a distance along the
+  // halo (null: as modeled) -- and what they're drawn at now.
+  const haloPillarBuild = {}, haloPillarAt = { left: null, right: null };
+  // (its straight run as drawn: its top on the halo, and the way down it)
+  const haloPillarLine = {};
+  // A regular cage's pillar (the front lateral's windscreen run): a point of
+  // its axis and the way up it (world).
+  const lateralPillarLine = {};
+  // On a halo cage, the A-pillar gusset (a CAD plate modeled on the regular
+  // pillar) moved onto the halo's: from its weld's middle to the same height
+  // on the halo's pillar, turned as the pillar is. Returns p -> p (world),
+  // or null: as modeled.
+  function haloPillarGussetMove(file, anchor) {
+    const side = / left[ .]/.test(file) ? "left" : "right", from = lateralPillarLine[side], to = haloPillarLine[side];
+    if (!/^A-pillar gusset /.test(file) || !halo31[side] || !from || !to) return null;
+    const q = from.p.clone().addScaledVector(from.up, gv(anchor).sub(from.p).dot(from.up));
+    const up = to.down.clone().negate();
+    const q2 = to.top.clone().addScaledVector(up, (q.z - to.top.z) / up.z);
+    const turn = new THREE.Quaternion().setFromUnitVectors(from.up, up);
+    return (p) => p.sub(q).applyQuaternion(turn).add(q2);
+  }
+  // 253-31's windshield reinforcement on a halo cage, by side: the corner
+  // triangle ({ C, A, B, r }, as GUSSET_DATA.tri) it closes there -- C where
+  // the pillar meets the halo, A down the pillar and B on the halo's
+  // windshield part, as far from C as on a 253-3 (B past the bend) -- or
+  // null: not a halo cage, as modeled. (sizeB: its leg along the halo.)
+  const halo31 = { left: null, right: null };
+  const HALO_31_R = 1.5; // (the tube's radius, cm)
+  const HALO_31_B_PAST = 2; // (cm past the bend's end, at least)
+  function halo31Tri(side, sizeB) {
+    const t = GUSSET_DATA.tri && GUSSET_DATA.tri["253-31 windshield gusset " + side + ".stl"], line = haloPillarLine[side], h = haloCurves[side];
+    if (!t || !line || !h) return null;
+    const sC = haloPillarAt[side] == null ? h.bendEnd - HALO_PILLAR_GAP : haloPillarAt[side] / 10;
+    const a = gv(t.A).distanceTo(gv(t.C)), b = gv(t.B).distanceTo(gv(t.C));
+    const sB = sizeB != null ? sC + sizeB : Math.max(sC + b, -h.bendEnd + HALO_31_B_PAST);
+    const at = (p) => p.toArray();
+    return { C: at(line.top), A: at(line.top.clone().addScaledVector(line.down, a)), B: at(haloPointAt(side, sB)), r: t.r };
+  }
+  function haloPointAt(side, s) {
+    const c = haloCurves[side] && haloCurves[side].pts;
+    if (!c || c.length < 2) return null;
+    if (s <= c[0].s) return c[0].p.clone();
+    for (let i = 1; i < c.length; i++) if (c[i].s >= s) return c[i - 1].p.clone().lerp(c[i].p, (s - c[i - 1].s) / Math.max(1e-6, c[i].s - c[i - 1].s));
+    return c[c.length - 1].p.clone();
+  }
   // 253-9's bend bars drawn with their bends where they were measured (see
   // setDoorBends): file -> { front, rear (cm, from the bar's front / rear
   // end to its front / rear bend, null = as modeled), bends: 1 or 2, from:
@@ -2204,8 +2266,9 @@
       };
       return deform(at(target)).sub(deform(near.p));
     }
-    if (o.move === "haloPillar") {
-      const at = haloPillarTops[o.side];
+    if (o.move === "haloSide") {
+      const h = haloCurves[o.side], at = h && haloPointAt(o.side, h.bendEnd - Math.abs(o.mm || 0) / 10);
+      if (at) at.z -= 1; // (its cut end stays inside the halo's tube)
       return at ? deform(at.clone()).sub(deform(here.clone())) : null;
     }
     if (o.move === "alongPillar" && a.pillarCurves && a.pillarCurves[o.side] && a.pillarCurves[o.side].length > 1) {
@@ -2554,6 +2617,18 @@
       if (g && L) {
         const file = "253-15 gusset top " + side + ".stl";
         const d = { P: T.toArray(), u: below.clone().sub(T).normalize().toArray(), v: L.clone().sub(T).normalize().toArray(), r: 2 };
+        // (a halo cage's pillar joining the halo well ahead of 253-15: they
+        // don't meet, so the plate fills the angle under the halo between
+        // 253-15 and the halo's side, up to the pillar or the front bend)
+        const j15 = pillar && junctionOffsets.find((o) => o.move === "haloSide" && o.side === side);
+        if (j15 && haloCurves[side]) {
+          const s15 = haloCurves[side].bendEnd - Math.abs(j15.mm || 0) / 10, sP = Math.min(0, (haloPillarAt[side] || 0) / 10);
+          if (sP - s15 > 5) {
+            const ahead = haloPointAt(side, sP).sub(haloPointAt(side, s15));
+            d.vMax = ahead.length();
+            d.v = ahead.normalize().toArray();
+          }
+        }
         set(g, platePositions(d, gussetSpec.sizes[file], gussetSpec.designs[file]), JSON.stringify([d, gussetSpec.sizes[file], gussetSpec.designs[file]]));
       }
     });
@@ -2766,6 +2841,37 @@
     onReady(() => {
       doorBends = map || {};
       applyMainHoopLean();
+    });
+  }
+  // Where a halo cage's front pillars meet the halo: { left, right }, in mm
+  // along it from the middle of its front bend (+ across the windshield,
+  // - back along its side; null: as modeled) -- or null: not a halo cage.
+  // Before applyState, which colors the pillars' new shape (and that of
+  // 253-31's windshield tubes, moved onto them: see halo31).
+  function setHaloPillars(at) {
+    onReady(() => {
+      ["left", "right"].forEach((side) => {
+        const mm = at && at[side] != null && !isNaN(at[side]) ? at[side] : null;
+        const mesh = meshes["Halo pillar " + side + ".stl"];
+        const reshape = (m, positions) => {
+          m.userData.rawPositions = positions;
+          m.userData.geometryVariant = "old"; // (rebuilt from the new shape)
+          ensureGeometryVariant(m, null);
+          m.geometry.boundingBox = null;
+          m.geometry.boundingSphere = null;
+        };
+        if (mesh && haloPillarBuild[side] && haloPillarAt[side] !== mm) {
+          haloPillarAt[side] = mm;
+          reshape(mesh, haloPillarBuild[side](mm == null ? null : mm / 10));
+        }
+        halo31[side] = at ? halo31Tri(side) : null;
+        const tube = meshes["253-31 windshield " + side + ".stl"], key = JSON.stringify(halo31[side]);
+        if (!tube || (tube.userData.halo31Key || "null") === key) return;
+        tube.userData.halo31Key = key;
+        if (!tube.userData.modeled) tube.userData.modeled = tube.userData.rawPositions;
+        const t = halo31[side], o = tube.position;
+        reshape(tube, t ? tubePositions(gv(t.A).sub(o), gv(t.B).sub(o), HALO_31_R) : tube.userData.modeled);
+      });
     });
   }
   // See junctionOffsets above.
@@ -3624,7 +3730,8 @@
   // between them (2020 FIA 253 drawing 253-34), each leg E along its tube.
   // A taco wraps the tubes: as thick as they are, its faces flush with
   // theirs and its edges on their axes; a single plate is a thin plate
-  // whose edges run a little inside each tube, as welded.
+  // whose edges run a little inside each tube, as welded. (d.vMax: how long
+  // its leg along v can be, at most.)
   const isSinglePlate = (design) => design === "single_plate";
   function platePositions(d, size, design) {
     const P = gv(d.P), u = gv(d.u).normalize(), v = gv(d.v).normalize(), r = d.r;
@@ -3635,7 +3742,7 @@
     const E = sizeUnits(size, 2 * r, 6 * r);
     const L = (r - o) / Math.tan(theta / 2) + E;
     const n = new THREE.Vector3().crossVectors(u, v).normalize();
-    return prismPositions([corner, corner.clone().addScaledVector(u, L), corner.clone().addScaledVector(v, L)], n, isSinglePlate(design) ? 0.4 * r : 2 * r);
+    return prismPositions([corner, corner.clone().addScaledVector(u, L), corner.clone().addScaledVector(v, d.vMax ? Math.min(d.vMax, L) : L)], n, isSinglePlate(design) ? 0.4 * r : 2 * r);
   }
   // A continuous 253-15's side gusset: bridges the bar and the door bar
   // passing beside it -- its long edge along 253-15, E each way from the
@@ -3772,7 +3879,7 @@
     // Its legs as entered (p.size { a, b }, else where the tube's ends would
     // be); a single plate is thin, its edges a little inside each tube.
     if (GUSSET_DATA.tri && GUSSET_DATA.tri[file]) {
-      const t = GUSSET_DATA.tri[file], C = gv(t.C);
+      const t = p.tri || GUSSET_DATA.tri[file], C = gv(t.C);
       const leg = (P, size) => { const d = gv(P).sub(C), L = d.length(); return C.clone().addScaledVector(d.normalize(), sizeUnits(size, 2 * t.r, L)); };
       const A = leg(t.A, p.size && p.size.a), B = leg(t.B, p.size && p.size.b);
       const n = new THREE.Vector3().crossVectors(A.clone().sub(C), B.clone().sub(C)).normalize();
@@ -3823,6 +3930,13 @@
         const side = / left[ .]/.test(file) || /^253-15 left /.test(file) ? "left" : "right";
         const s = sizes[file] || {};
         const p = s.lb || s.lb2 || s.lc ? Object.assign({ variant: variants[side] }, s) : { variant: variants[side], size: sizes[file], design: designs[file] };
+        // (a halo cage's 253-31 windshield gusset: in its own corner, a leg
+        // entered along the halo measured along it)
+        if (/^253-31 windshield gusset /.test(file) && halo31[side]) {
+          const tr = halo31[side], bLen = p.size && p.size.b ? sizeUnits(p.size.b, 2 * tr.r, gv(tr.B).distanceTo(gv(tr.C))) : null;
+          p.tri = bLen == null ? tr : halo31Tri(side, bLen);
+          if (bLen != null) p.size = { a: p.size.a };
+        }
         const key = JSON.stringify(p);
         if (mesh.userData.genKey === key) return;
         const positions = generatedPositions(file, p);
@@ -3863,7 +3977,8 @@
         if (!mesh || !mesh.userData.rawPositions || mesh.userData.geometryVariant) return;
         const ratio = sizes[file] && sizes[file].ratio;
         const f = ratio != null && isFinite(ratio) && ratio > 0 ? Math.max(0.2, Math.min(ratio, 12)) / 3 : 1;
-        const key = f.toFixed(4);
+        const move = haloPillarGussetMove(file, GUSSET_DATA.scaled[file].anchor);
+        const key = f.toFixed(4) + (move ? JSON.stringify(haloPillarLine[/ left[ .]/.test(file) ? "left" : "right"]) : "");
         if ((mesh.userData.scaleKey || "1.0000") === key) return;
         mesh.userData.scaleKey = key;
         const raw = mesh.userData.rawPositions, a = GUSSET_DATA.scaled[file].anchor, dz = mesh.position.z;
@@ -3872,6 +3987,9 @@
           out[i] = a[0] + (raw[i] - a[0]) * f;
           out[i + 1] = a[1] + (raw[i + 1] - a[1]) * f;
           out[i + 2] = a[2] - dz + (raw[i + 2] + dz - a[2]) * f;
+          if (!move) continue;
+          const v = move(new THREE.Vector3(out[i], out[i + 1], out[i + 2] + dz));
+          out[i] = v.x; out[i + 1] = v.y; out[i + 2] = v.z - dz;
         }
         replace(mesh, out);
       });
@@ -4385,9 +4503,7 @@
           const fr = blendFrames(frames, ref);
           colorize(fr);
           place(scale, fr);
-          // (the force pushing: the same on both views, never going down -- a
-          // cage past the most it holds folds on under it)
-          const F = tl && tl[k].F != null ? tl[k].F : Math.abs(fr.R);
+          const F = stepForce(stressViews[view], fr, !!ref.past);
           if (spec.main) stressAnim.notify(k, n, Object.assign({}, fr, { R: F }));
           if (stressStepHook) stressStepHook(view, fr, !!ref.past, F, !!ref.held, Object.assign({ k }, stressSeries()));
         };
@@ -4489,11 +4605,10 @@
       const sv = stressViews[view];
       if (!sv) return;
       const tl = stressTimeline && stressTimeline[0] && stressTimeline[0][view] ? stressTimeline : null;
-      let m = 0;
       out[view] = tl ? tl.map((st) => {
         const ref = st[view], A = sv.frames[ref.a], B = sv.frames[ref.b];
-        return { F: st.F, s: A.s + (B.s - A.s) * ref.f, past: !!ref.past };
-      }) : sv.frames.map((f) => { m = Math.max(m, Math.abs(f.R)); return { F: m, s: f.s, past: false }; });
+        return { F: stepForce(sv, { R: A.R + (B.R - A.R) * ref.f }, !!ref.past), s: A.s + (B.s - A.s) * ref.f, past: !!ref.past };
+      }) : sv.frames.map((f) => ({ F: Math.abs(f.R), s: f.s, past: false }));
       out[view].forEach((p) => { out.FMax = Math.max(out.FMax, p.F); out.sMax = Math.max(out.sMax, p.s); });
     });
     seriesCache = { v: stressTimelineV, out };
@@ -4502,6 +4617,14 @@
   function setStressView(view, spec) {
     stressViews[view] = spec && spec.frames && spec.frames.length ? { frames: spec.frames, peak: spec.peak || 0 } : null;
     buildStressTimeline();
+  }
+  // The force on a cage at the step drawn (N), as the solver has it: up to the
+  // most it holds, then what it still takes as it folds -- falling off, each
+  // cage its own. (Past its most, never over it: a last step that didn't
+  // converge can read a touch more.)
+  function stepForce(v, fr, past) {
+    const R = Math.abs(fr.R);
+    return past && v && v.peak > 0 ? Math.min(R, v.peak) : R;
   }
   // A step between 2 recorded ones (ref: a, b, f): its shape, colors and push.
   function blendFrames(frames, ref) {
@@ -4735,7 +4858,7 @@
     if (compare.update) compare.update(now);
     compare.renderer.render(compare.scene, compare.camera);
   }
-  window.CageView = { getAngle, setGussets, setHoles, setVisible, resize, init, applyState, refreshHover, setMeshTransforms, resetView, setOrbit, onReady, onPartClick, onPartDoubleClick, onPartHover, onSurfaceClick, setDriverMirrored, getMeshAxisBounds, getAllFiles, setGaps, focusShots, setDoorBends, setMainHoopLean, setBackstayAngle, setFrontRollbarAngle, setJunctionOffsets, getModeledBackstayAngle, setBackground, resetBackground, snapshot, viewImage, viewCanvas, compareCanvas, printParts, stressGeometry, showStress, showCompare, stressControl, stressSnapshot, stressCanvases, stressState, stressRecordSize, onStressStep };
+  window.CageView = { setHaloPillars, getAngle, setGussets, setHoles, setVisible, resize, init, applyState, refreshHover, setMeshTransforms, resetView, setOrbit, onReady, onPartClick, onPartDoubleClick, onPartHover, onSurfaceClick, setDriverMirrored, getMeshAxisBounds, getAllFiles, setGaps, focusShots, setDoorBends, setMainHoopLean, setBackstayAngle, setFrontRollbarAngle, setJunctionOffsets, getModeledBackstayAngle, setBackground, resetBackground, snapshot, viewImage, viewCanvas, compareCanvas, printParts, stressGeometry, showStress, showCompare, stressControl, stressSnapshot, stressCanvases, stressState, stressRecordSize, onStressStep };
 
   function boot() {
     const container = document.getElementById("cageViewerContainer");

@@ -563,8 +563,11 @@
         // (A halo's front pillar meets the halo's side at a shallow angle, but
         // it's welded on just there, where the model has it: it ends where its
         // axis crosses the halo's -- not cut back, then moved along the halo
-        // to the roof bar's joint on its bend.)
-        if (/^Halo pillar /.test(A.file || "")) {
+        // to the roof bar's joint on its bend. The same for a 253-15's top on
+        // the halo's side, and for 253-31's short windshield tube on any cage:
+        // cut back, it'd lie flat along the halo, or end up in the roof corner
+        // it's there to brace.)
+        if (/^Halo pillar /.test(A.file || "") || /^253-31 windshield /.test(A.file || "") || (/^253-15 /.test(A.file || "") && endsOn && /^Halo (left|right)\./.test(endsOn.B.file || ""))) {
           if (best.k0 > 0) {
             const cut = best.k0;
             const rest = pts.filter((p) => {
@@ -2180,26 +2183,17 @@
     const aPillarElems = (sideLeft) => {
       const c0 = frontCorner(sideLeft);
       if (c0 == null) return [];
-      // (how far it goes down: a run of short level steps along a halo's bend
-      // -- a junction's nodes may be level -- isn't a pillar, however long)
-      const runDrop = (run) => {
-        if (!run.length) return 0;
-        const zs = run.flatMap((e) => [nodes[e.n1][2], nodes[e.n2][2]]);
-        return Math.max(...zs) - Math.min(...zs);
-      };
-      let run = aPillarFrom(c0);
-      // (A halo's top corner is its bend, ahead of the pillar: the pillar walked
-      // from where it's welded onto the halo's side instead -- the nearest
-      // node at the roof's height, on this side, with a pillar down from it.)
-      if (runDrop(run) < 150) {
-        const out = (n) => (sideLeft ? yMid - nodes[n][1] : nodes[n][1] - yMid);
-        const pool = (frontHoopNodes.length ? frontHoopNodes : live).filter((n) => n !== c0 && out(n) > 0 && nodes[n][2] >= nodes[c0][2] - 150)
-          .sort((a, b) => dist(nodes[a], nodes[c0]) - dist(nodes[b], nodes[c0]));
-        for (const n of pool) { const r = aPillarFrom(n); if (runDrop(r) >= 150) { run = r; break; } }
+      // (A halo's front pillar is a tube of its own, wherever along the halo
+      // it's welded on: walked from its own top, along itself only -- not
+      // down a 253-15 near it, nor along the halo's bend.)
+      const own = elems.filter((e) => /^Halo pillar /.test(bars[e.bar].file || "") && (sideLeft ? 1 : -1) * (yMid - (nodes[e.n1][1] + nodes[e.n2][1]) / 2) > 0);
+      if (own.length) {
+        const top = own.flatMap((e) => [e.n1, e.n2]).reduce((b, n) => (nodes[n][2] > nodes[b][2] ? n : b));
+        return aPillarFrom(top, new Set(own));
       }
-      return run;
+      return aPillarFrom(c0);
     };
-    function aPillarFrom(c) {
+    function aPillarFrom(c, only) {
       const at = new Map();
       elems.forEach((e) => [e.n1, e.n2].forEach((n) => { if (!at.has(n)) at.set(n, []); at.get(n).push(e); }));
       const run = [];
@@ -2209,7 +2203,7 @@
         let best = null;
         (at.get(cur) || []).forEach((e) => {
           const o = e.n1 === cur ? e.n2 : e.n1;
-          if (seen.has(o)) return;
+          if (seen.has(o) || (only && !only.has(e))) return;
           const v = sub(nodes[o], nodes[cur]), L = len(v);
           // (down only -- but a short step (under 6 cm), a junction's nodes set a little apart, may be level)
           if (L < 1 || (v[2] > -0.05 * L && L >= 60)) return;

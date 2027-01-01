@@ -1488,6 +1488,26 @@
       visuallyVerifiable: true,
       hardFail: true,
     },
+    // A halo cage's front pillars, moved along the halo (cage_view.js's setHaloPillars).
+    {
+      id: "halo_pillar_distances",
+      name: "Halo front pillar junction distances",
+      category: "Bar junction distances",
+      hideNotes: true,
+      requirement: "required",
+      reference: "",
+      description: "Where each front pillar joins the halo, measured along the halo from the middle of its front bend: 0 = in the bend, a positive distance = along the windshield part of the halo, a negative distance = back along its side.",
+      showIf: { id: "main_structure_layout", equals: "halo" },
+      evaluationType: "table",
+      rows: [
+        { id: "left", label: "Left front pillar -- to the halo's bend (+ windshield, - side)" },
+        { id: "right", label: "Right front pillar -- to the halo's bend (+ windshield, - side)" },
+      ],
+      columns: DISTANCE_COLUMNS,
+      distanceQuickCheck: true,
+      visuallyVerifiable: true,
+      hardFail: true,
+    },
     {
       id: "main_diagonal_distances",
       get name() { return (isMainHoopX() ? "253-7 main" : "Main") + " rollbar diagonal junction distances"; },
@@ -2153,6 +2173,8 @@
     { id: "top_right", label: "253-15 windshield support bar -- top right (to transverse member)" },
     { id: "bottom_right", label: "253-15 windshield support bar -- bottom right (to front foot)" },
   ];
+  // On a halo cage, 253-15's top joins the halo's side, behind its front bend.
+  const WINDSHIELD_JUNCTION_ROWS_HALO = WINDSHIELD_JUNCTION_ROWS.map((r) => Object.assign({}, r, { label: r.label.replace("to transverse member", "on the halo's side, from its front bend") }));
   const SECTION_6_WINDSHIELD = [
     {
       id: "a_pillar_reinforcement",
@@ -2204,10 +2226,14 @@
       category: "Bar junction distances",
       requirement: "required",
       reference: "",
-      description: "Measurement is between the bar and windshield transverse at the top and the bar and the foot plate at the bottom.",
+      get description() {
+        return answerSource("main_structure_layout").value === "halo"
+          ? "At the top, measured back along the halo's side from the end of its front bend to the bar (0 = right behind the bend); at the bottom, between the bar and the foot plate."
+          : "Measurement is between the bar and windshield transverse at the top and the bar and the foot plate at the bottom.";
+      },
       diagram: "253-15-junctions",
       evaluationType: "table",
-      rows: WINDSHIELD_JUNCTION_ROWS,
+      rows: (getAnswer) => (getAnswer("main_structure_layout").value === "halo" ? WINDSHIELD_JUNCTION_ROWS_HALO : WINDSHIELD_JUNCTION_ROWS),
       columns: DISTANCE_COLUMNS,
       distanceQuickCheck: true,
       visuallyVerifiable: true,
